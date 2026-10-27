@@ -75,29 +75,29 @@ const useQuestionTypesOverallChartContainer = ({
     const myData = useMemo(() => {
         if (!overallData?.length) return [0, 0, 0, 0, 0, 0]
         return overallData.map(i => getPercentage(i.totalCorrectQuestions, i.totalQuestions))
-    }, [JSON.stringify(overallData)])
+    }, [overallData])
 
     const avgData = useMemo(() => {
         if (!overallData?.length) return [0, 0, 0, 0, 0, 0]
         return overallData.map(i => getPercentage(i.avgCorrectQuestions, i.totalQuestions))
-    }, [JSON.stringify(overallData)])
+    }, [overallData])
 
     const categories = useMemo(() => {
         if (!overallData?.length) return ["", "", "", "", "", ""]
         return overallData.map(i => i.name)
-    }, [JSON.stringify(overallData)])
+    }, [overallData])
 
     const shortCategories = useMemo(() => {
         if (!overallData?.length) return ["", "", "", "", "", ""]
         return overallData.map(i => i.name.slice(0, 4) + "...")
-    }, [JSON.stringify(overallData)])
+    }, [overallData])
 
     const xAxisLabels = useMemo(() => {
         return categories.map((label, index) => {
             if (index === 0 || index === 3) return [label]
             return label.split(" ")
         })
-    }, [JSON.stringify(categories)])
+    }, [categories])
 
     const tooltipData = useMemo(() => {
         return categories.map((label, index) => {
@@ -106,7 +106,7 @@ const useQuestionTypesOverallChartContainer = ({
             const avgValue = `${(!data?.totalQuestions ? 0 : (data.avgCorrectQuestions * 100) / data.totalQuestions).toFixed(2)}%`
             return { label, myValue, avgValue }
         })
-    }, [JSON.stringify(overallData), JSON.stringify(categories)])
+    }, [overallData, categories])
 
     return useMemo(() => ({
         isLoading,

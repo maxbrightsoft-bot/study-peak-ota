@@ -68,7 +68,7 @@ const useOverallChartContainer = ({
         return () => {
             cancelled = true
         }
-    }, [useBundle, examCode, code, studentExamSessionId, isGetDataResult, JSON.stringify(overallData)])
+    }, [useBundle, examCode, code, studentExamSessionId, isGetDataResult, chapterId])
 
     const myData = useMemo(() => {
         if (!overallData || !overallData.data[0]) return [0, 0, 0, 0, 0, 0]
@@ -86,7 +86,7 @@ const useOverallChartContainer = ({
             confidenceRate,
             lowLevelQuestions
         ]
-    }, [JSON.stringify(overallData)])
+    }, [overallData])
     const avgData = useMemo(() => {
         if (!overallData || !overallData.data[1]) return [0, 0, 0, 0, 0, 0]
         const highLevelQuestions = getPercentage(overallData.data[1].highLevelQuestions, overallData.maxData.highLevelQuestions)
@@ -103,7 +103,7 @@ const useOverallChartContainer = ({
             confidenceRate,
             lowLevelQuestions
         ]
-    }, [JSON.stringify(overallData)])
+    }, [overallData])
 
     const categories = useMemo(() => [
         t("correct_rate"),
@@ -159,7 +159,7 @@ const useOverallChartContainer = ({
 
             return { label, myValue, avgValue }
         })
-    }, [t, categories, JSON.stringify(overallData)])
+    }, [t, categories, overallData])
 
 
     return useMemo(() => ({

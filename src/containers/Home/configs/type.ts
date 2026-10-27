@@ -26,6 +26,11 @@ export type Notification = {
   createdAt: string;
   notificationTypes: any;
   isNote?: boolean;
+  isExamComment?: boolean;
+  examSessionId?: number;
+  examCode?: string;
+  commentId?: number;
+  parentCommentId?: number | null;
 };
 
 export type Academy = {

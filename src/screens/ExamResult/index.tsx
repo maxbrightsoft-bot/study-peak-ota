@@ -19,6 +19,7 @@ type ExamResultParams = {
   wrongNoteReviewerName?: string
   wrongNoteReviewedAt?: string
   returnTo?: string
+  initialTab?: any
 }
 
 const toNumber = (value: unknown) =>
@@ -44,6 +45,7 @@ const ExamResultScreen = ({ route, navigation }: Props) => {
   const examCode = params?.examCode
   const studentExamSessionId = params?.studentExamSessionId
   const examSessionId = params?.examSessionId
+  const initialTab = params?.initialTab
   const wrongNoteQuestionSuperId = toNumber(params?.wrongNoteQuestionSuperId)
   const wrongNoteNoteId = toNumber(params?.wrongNoteNoteId)
   const wrongNoteReadOnly = params?.wrongNoteReadOnly === true
@@ -79,12 +81,12 @@ const ExamResultScreen = ({ route, navigation }: Props) => {
       [clearWrongNoteParams]
     )
   )
-
   return (
     <ExamResult
       examCode={examCode}
       studentExamSessionId={studentExamSessionId}
       examSessionId={examSessionId}
+      initialTab={initialTab}
       wrongNoteQuestionSuperId={wrongNoteQuestionSuperId}
       wrongNoteNoteId={wrongNoteNoteId}
       wrongNoteReadOnly={wrongNoteReadOnly}

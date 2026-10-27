@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useRef, useState } from 'react'
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { View, Text } from 'react-native'
 import WebView from 'react-native-webview'
 import { palette } from '@/theme'
@@ -501,6 +501,11 @@ const ChartSlide = memo(({ title, isTimeChart, payload }: Props) => {
   const pendingPayload = useRef<any>(null)
   const loadingTimeout = useRef<any>(null)
 
+  const source = useMemo(
+    () => ({ html: isTimeChart ? TIME_CHART_HTML(t) : CHART_HTML(t) }),
+    [isTimeChart, t]
+  )
+
   useEffect(() => {
     if (loading && !hasRendered.current) {
       loadingTimeout.current = setTimeout(() => {
@@ -547,7 +552,7 @@ const ChartSlide = memo(({ title, isTimeChart, payload }: Props) => {
         <WebView
           ref={webRef}
           style={{ height: HEIGHT }}
-          source={{ html: isTimeChart ? TIME_CHART_HTML(t) : CHART_HTML(t) }}
+          source={source}
           thirdPartyCookiesEnabled
           sharedCookiesEnabled
           javaScriptEnabled

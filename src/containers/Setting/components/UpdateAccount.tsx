@@ -122,6 +122,7 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
         schoolName: Yup.string().nullable(),
         major: Yup.string().nullable(),
         fullName: Yup.string().required(t('full_name_required')),
+        nickname: Yup.string().max(30).nullable(),
       }),
     [t]
   )
@@ -156,6 +157,7 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
 
   const initialValues = {
     fullName: user?.fullName || '',
+    nickname: user?.nickname || '',
     phoneNumber: user?.phoneNumber || '',
     parentName: user?.parentName || '',
     parentPhoneNumber: user?.parentPhoneNumber || '',
@@ -217,6 +219,15 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
                   </View>
 
                   <View style={styles.card}>
+                    <FormItem
+                      label={t('nickname') || '닉네임'}
+                      name="nickname"
+                      value={values.nickname}
+                      onChange={handleChange('nickname')}
+                      editingField={editingField}
+                      setEditingField={setEditingField}
+                    />
+                    <Divider />
                     <FormItem
                       label={t('phone_number')}
                       name="phoneNumber"

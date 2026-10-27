@@ -457,4 +457,4 @@ const CompareSolution: FC<Props> = ({ effectSize: originalEffectSize, isTextbook
   )
 }
 
-export default CompareSolution
+export default React.memo(CompareSolution)

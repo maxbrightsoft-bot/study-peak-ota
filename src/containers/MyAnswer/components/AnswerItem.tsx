@@ -381,4 +381,4 @@ const styles = ScaledSheet.create({
   },
 });
 
-export default AnswerItem;
+export default React.memo(AnswerItem);

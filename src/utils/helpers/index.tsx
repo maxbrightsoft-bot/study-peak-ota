@@ -207,7 +207,7 @@ export const formatNumber = (value: number, fractionDigits?: number): string => 
 }
 
 export const getSafeUrl = (url: string) => {
-  if (!url) return ''
+  if (!url || typeof url !== 'string') return ''
 
   let base = url.replace(/\\/g, '/')
   // Rewrite localhost / 127.0.0.1 / 10.0.2.2 so physical Android devices can reach server via BASE_URL

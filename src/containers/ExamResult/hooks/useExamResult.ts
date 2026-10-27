@@ -2,15 +2,11 @@ import useAuthStore from "@/store/useAuthStore"
 import { getErrorMessage, isValidTime, toast, utcToLocalTime } from "@/utils/helpers"
 import { CategoryResponse, EffectSize, ExamResult, LongTimeSpendQuestion, NoteResponse, Question, QuestionData, TextbookResult, TimelyOrderQuestion } from "@/utils/types"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ExamStatus, ProblemKey } from "@/utils/enums"
-import { captureRef } from 'react-native-view-shot'
-import RNFS from 'react-native-fs';
+import { ExamStatus, ExamStatusView, ProblemKey } from "@/utils/enums"
 import { useTranslation } from "react-i18next"
 import useExamResultNote from "./useExamResultNote"
 import useCreateQuestionDialog from "./useQADialog"
 import { getChapterResultsApi, getChapterResultsCategoriesApi, getChapterResultsEffectSizeApi, getChapterResultsLongTimeSpendApi, getChapterResultsTimeOrderQuestionApi, getLatestSessionApi, getResults, getResultsBundle, getResultsCategories, getResultsEffectSize, getResultsLongTimeSpend, getResultsTimeOrderQuestion, getTextbookResultsApi, getTextbookResultsCategoriesApi, getTextbookResultsEffectSizeApi, getTextbookResultsLongTimeSpendApi, getTextbookResultsTimeOrderQuestionApi } from "../apiClients"
-import { Platform, View } from "react-native"
-import RNHTMLtoPDF from 'react-native-html-to-pdf';
 import { useFocusEffect } from "@react-navigation/native"
 import { navigate } from "@/navigators/NavigationHelpers"
 import { restartExamApi } from "@/containers/DoExam/apiClients"
@@ -45,7 +41,6 @@ type Props = {
   textbookId?: number
   date?: string
   examCode: string
-  isPrint: boolean
   examSessionId?: string
   studentExamSessionId: string
   wrongNoteQuestionSuperId?: number
@@ -55,12 +50,12 @@ type Props = {
   wrongNoteReviewerName?: string
   wrongNoteReviewedAt?: string
   onWrongNoteConsumed?: () => void
+  initialTab?: ExamStatusView
   onClose?: () => void
 }
 
-const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSessionId, studentExamSessionId, onClose, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, onWrongNoteConsumed }: Props) => {
+const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, studentExamSessionId, initialTab, onClose, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, onWrongNoteConsumed }: Props) => {
   const { t } = useTranslation()
-  const contentRef = useRef<View>(null)
   const user = useAuthStore(state => state.user)
   const setLoading = useAuthStore(state => state.setLoading)
   const [resultData, setResultData] = useState<ExamResult>();
@@ -81,8 +76,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
     useState<TextbookResult>()
   const [selectedQuestion, setSelectedQuestion] = useState<QuestionData>()
   const [errorMessage, setErrorMessage] = useState<string>()
-  const [examStatusView, setExamStatusView] = useState(examStatusViewOptions(t, chapterId)[0].value)
-  const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
+  const [examStatusView, setExamStatusView] = useState(initialTab ?? examStatusViewOptions(t, chapterId)[0].value)
   const [isOpenConfirmRestartExamDialog, setIsOpenConfirmRestartExamDialog] = useState(false)
   const [openActionMenu, setOpenActionMenu] = useState(false)
   // Bundle bookkeeping
@@ -160,15 +154,22 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
   useFocusEffect(
     useCallback(() => {
       getDataRef.current()
+      if (initialTab !== undefined && initialTab !== null) {
+        setExamStatusView(initialTab)
+      }
       return () => {
-        setExamStatusView(examStatusViewOptions(t, chapterId)[0].value);
+        setExamStatusView(initialTab ?? examStatusViewOptions(t, chapterId)[0].value);
       };
-    }, [chapterId, textbookId])
+    }, [chapterId, textbookId, initialTab])
   );
 
   useEffect(() => {
-    setExamStatusView(examStatusViewOptions(t, chapterId)[0].value);
-  }, [chapterId, textbookId, t]);
+    if (initialTab !== undefined && initialTab !== null) {
+      setExamStatusView(initialTab);
+    } else {
+      setExamStatusView(examStatusViewOptions(t, chapterId)[0].value);
+    }
+  }, [chapterId, textbookId, initialTab, t]);
 
   const handleChangeExamStatusView = (value: any) => {
     setExamStatusView(value)
@@ -217,7 +218,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
     } catch (error) {
       if (!isCurrentResponse(request)) return
       const message = getErrorMessage(t, error)
-      !isPrint && toast.error(message)
+      toast.error(message)
       setErrorMessage(message)
     } finally {
       finishRequest(request)
@@ -290,7 +291,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
     } catch (error) {
       if (!isCurrentResponse(request)) return
       const message = getErrorMessage(t, error)
-      !isPrint && toast.error(message)
+      toast.error(message)
       setErrorMessage(message)
     } finally {
       finishRequest(request)
@@ -332,7 +333,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
         mins: Math.floor(time / 60),
         seconds: time % 60
       })
-  }, [JSON.stringify(resultData?.questions), textbookResult?.totalTime, chapterId])
+  }, [resultData?.questions, textbookResult?.totalTime, chapterId, t])
 
   const questionOptions = useMemo(() => {
     const questions = resultData?.questions
@@ -341,7 +342,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
       label: t("question_order", { number: parentQuestionId ? `${parentQuestionOrder + 1}.${questionOrder + 1}` : questionOrder + 1 }),
       value: id
     }));
-  }, [JSON.stringify(resultData?.questions)]);
+  }, [resultData?.questions, t]);
 
   const studentTextbookQuestions = useMemo(() => {
     if (!textbookResult?.studentQuestionResults) return [];
@@ -349,7 +350,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
       label: t("question_order", { number: question.parentQuestionId ? `${question.parentQuestionOrder + 1}.${question.questionOrder + 1}` : question.questionOrder + 1 }),
       value: question.id
     }))
-  }, [JSON.stringify(textbookResult?.studentQuestionResults)])
+  }, [textbookResult?.studentQuestionResults, t])
 
   const handleSelectQuestion = (question?: QuestionData) => {
     setSelectedQuestion(question)
@@ -458,73 +459,10 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
     return `${utcToLocalTime(start, "HH:mm")} ~ ${utcToLocalTime(finish, "HH:mm")}`
   }, [resultData?.startTime, resultData?.studentStartTime, resultData?.finishTime, resultData?.studentFinishTime, textbookResult?.startTime, textbookResult?.totalTime, chapterId])
 
-  const handlePrint = async () => {
-    if (!contentRef.current) return;
-
-    setLoading(true)
-    try {
-      const uri = await captureRef(contentRef, {
-        format: 'png',
-        quality: 1,
-        result: 'base64',
-      });
-
-      const sanitizedFileName = fileName.replace(/[ \(\):]/g, '_');
-
-      const htmlContent = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="utf-8">
-          <style>
-            body { margin: 0; }
-            img { width: 100%; }
-          </style>
-        </head>
-        <body>
-          <img src="data:image/png;base64,${uri}" />
-        </body>
-      </html>
-    `;
-
-      const pdf = await RNHTMLtoPDF.convert({
-        html: htmlContent,
-        fileName: sanitizedFileName,
-        width: 595,
-        height: 842,
-        bgColor: '#FFFFFF',
-      });
-
-      if (!pdf.filePath) return;
-
-      const targetPath =
-        Platform.OS === 'android'
-          ? `${RNFS.DownloadDirectoryPath}/${sanitizedFileName}.pdf`
-          : `${RNFS.DocumentDirectoryPath}/${sanitizedFileName}.pdf`;
-
-      await RNFS.copyFile(pdf.filePath, targetPath);
-
-      toast.success(`${t('file_saved_at')} ${targetPath}`)
-
-    } catch (err) {
-      console.error('Print error:', err);
-    }
-    finally {
-      setLoading(false)
-    }
-  };
-
-  const onContentLayout = (event: any) => {
-    const { width, height } = event.nativeEvent.layout;
-    setContentSize({ width, height });
-  };
-
   return {
     t,
     user,
-    contentRef,
     QADialog,
-    handlePrint,
     openActionMenu,
     handleOpenActionMenu,
     handleCloseActionMenu,
@@ -552,7 +490,6 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
       handleChangeExamStatusView,
       setOpenProblem,
     },
-    onContentLayout,
     examResultNotes,
     isOpenConfirmRestartExamDialog,
     handleCloseConfirmRestartExamDialog,

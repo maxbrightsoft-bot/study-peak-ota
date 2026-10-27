@@ -1,10 +1,10 @@
-﻿import { palette, TYPO } from '@/theme'
+import { palette, TYPO } from '@/theme'
 import { Action, NoteResponse, Question, RestartTextbookRequest } from '@/utils/types'
 import { FontAwesome, FontAwesome5, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Pressable, Text, TouchableOpacity, View } from 'react-native'
 import { ScaledSheet } from 'react-native-size-matters'
-import { ExamStatusView } from '@/utils/enums'
+import { ExamStatusView, Role } from '@/utils/enums'
 import ExamMyAnswer from '@/containers/MyAnswer/views/ExamMyAnswer'
 import TextbookMyAnswer from '@/containers/MyAnswer/views/TextbookMyAnswer'
 import ExamQuestionAnalysis from '@/containers/QuestionAnalysis/views/ExamQuestionAnalysis'
@@ -20,7 +20,6 @@ import { getQuestionsTextbookApi } from '@/containers/DoTextbook/apiClients'
 import { getErrorMessage, toast } from '@/utils/helpers'
 import { examStatusViewOptions } from '../configs/constants'
 import useExamResult from '../hooks/useExamResult'
-import PrintExamResult from './PrintExamResult'
 import useCategoriesOverallChartContainer from '../hooks/useCategoriesOverallChartContainer'
 import useOverallChartContainer from '../hooks/useOverallChartContainer'
 import useOverallTimeChartContainer from '../hooks/useOverallTimeChartContainer'
@@ -29,6 +28,7 @@ import useQuestionTypesOverallChartContainer from '../hooks/useQuestionTypesOver
 import NoteDrawer from '@/containers/IncorrectAnswerNotes/components/NoteDrawer'
 import CompareSolution from '@/containers/CompareSolution'
 import SolutionOrderChart from '../components/SolutionOrderChart'
+import ExamComments from '../components/Comments'
 import SlideDrawerRoot from '@/components/ModalBase/SlideDrawerRoot'
 import { Menu, TouchableRipple } from 'react-native-paper'
 import { currentScreen, navigate } from '@/navigators/NavigationHelpers'
@@ -43,7 +43,6 @@ type Props = {
   examSessionId?: any
   onClose?: () => void
   chapterId?: number
-  /** Textbook-level result opened from history (aggregated for `date`) */
   textbookId?: number
   date?: string
   studentId?: number
@@ -61,16 +60,23 @@ type Props = {
   /** The host screen has no content of its own: show a centered spinner until the student result has loaded. */
   showPendingLoader?: boolean
   onWrongNoteConsumed?: () => void
+  initialTab?: ExamStatusView
   onViewQA?: (studentId: number, sessionId?: number, questionId?: number, isTextbook?: boolean) => void
 }
 
-const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed }: Props) => {
+const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, initialTab, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed }: Props) => {
   // Both chapter and textbook results share the same textbook UI branches
   const chapterId = chapterIdProp || textbookId
-  const isStudent = useAuthStore(state => state.user)?.roles?.includes('Student')
+  const user = useAuthStore(state => state.user)
+  const isStudent = Boolean(
+    user?.roles?.includes(Role.Student) &&
+    !user?.roles?.includes(Role.Teacher) &&
+    !user?.roles?.includes(Role.Admin) &&
+    !user?.roles?.includes(Role.AcademyAdmin) &&
+    !user?.roles?.includes(Role.AcademyAdminTeacher)
+  )
   const {
     t,
-    contentRef,
     QADialog,
     openActionMenu,
     handleOpenActionMenu,
@@ -96,9 +102,15 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     wrongNoteReviewerName,
     wrongNoteReviewedAt,
     onWrongNoteConsumed,
-    isPrint: false,
+    initialTab,
     onClose
   })
+
+  const tabRows = useMemo(() => {
+    const tabs = examStatusViewOptions(t, chapterId)
+    const midIndex = Math.ceil(tabs.length / 2)
+    return [tabs.slice(0, midIndex), tabs.slice(midIndex)]
+  }, [t, chapterId])
 
   // const {
   //       isLoadingLatestSession,
@@ -482,14 +494,56 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
 
 
 
-  const noteItemActions: Action<NoteResponse>[] = [
+  const [mountedTabs, setMountedTabs] = useState<Set<ExamStatusView>>(() => new Set([examStatusView]))
+
+  useEffect(() => {
+    setMountedTabs(new Set([examStatusView]))
+  }, [examCode, code, studentExamSessionId, chapterId, textbookId])
+
+  useEffect(() => {
+    if (mountedTabs.has(examStatusView)) return
+    const rafId = requestAnimationFrame(() => {
+      setMountedTabs(prev => {
+        if (prev.has(examStatusView)) return prev
+        const next = new Set(prev)
+        next.add(examStatusView)
+        return next
+      })
+    })
+    return () => cancelAnimationFrame(rafId)
+  }, [examStatusView, mountedTabs])
+
+  const handleOpenNoteDialogFromQuestionRef = useRef(handleOpenNoteDialogFromQuestion)
+  handleOpenNoteDialogFromQuestionRef.current = handleOpenNoteDialogFromQuestion
+  const handleOpenQuestionDialogRef = useRef(handleOpenQuestionDialog)
+  handleOpenQuestionDialogRef.current = handleOpenQuestionDialog
+  const handleOpenEditNoteRef = useRef(handleOpenEditNote)
+  handleOpenEditNoteRef.current = handleOpenEditNote
+  const handleOpenDeleteNoteDialogRef = useRef(handleOpenDeleteNoteDialog)
+  handleOpenDeleteNoteDialogRef.current = handleOpenDeleteNoteDialog
+  const handleOpenNoteDialogCreateNoteRef = useRef(handleOpenNoteDialogCreateNote)
+  handleOpenNoteDialogCreateNoteRef.current = handleOpenNoteDialogCreateNote
+
+  const stableOnCreateNoteFromQuestion = useCallback((q: Question) => {
+    handleOpenNoteDialogFromQuestionRef.current(q)
+  }, [])
+
+  const stableOnCreateQuestion = useCallback((q: Question) => {
+    handleOpenQuestionDialogRef.current(null as any, q)
+  }, [])
+
+  const stableOnCreateNote = useCallback(() => {
+    handleOpenNoteDialogCreateNoteRef.current()
+  }, [])
+
+  const noteItemActions: Action<NoteResponse>[] = useMemo(() => [
     {
       label: 'edit_note',
       startIcon: <Ionicons name="create-outline" size={19} color={palette.grey[700]} />,
       textStyle: {
         color: palette.grey[700]
       },
-      onPress: (data: NoteResponse) => handleOpenEditNote(data)
+      onPress: (data: NoteResponse) => handleOpenEditNoteRef.current(data)
     },
     {
       label: 'delete_note',
@@ -497,11 +551,11 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
       textStyle: {
         color: palette.error.main
       },
-      onPress: (data: NoteResponse) => handleOpenDeleteNoteDialog(data)
+      onPress: (data: NoteResponse) => handleOpenDeleteNoteDialogRef.current(data)
     }
-  ]
+  ], [])
 
-  const notesContainerProps: NotesContainerProps = {
+  const notesContainerProps: NotesContainerProps = useMemo(() => ({
     data: notes,
     examResultData: resultData,
     noteIdContextMenu: noteIdContextMenu,
@@ -512,10 +566,10 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     onItemClick: handleOpenNoteDrawer,
     isLoading: isLoadingNotes,
     noteNumbers
-  }
+  }), [notes, resultData, noteIdContextMenu, noteItemActions, handleCloseTooltip, handleOpenTooltip, handleLoadMore, isLoadingNotes, noteNumbers])
 
-  const renderBody = () => {
-    switch (examStatusView) {
+  const renderTabContent = (tab: ExamStatusView) => {
+    switch (tab) {
       case ExamStatusView.MyOverall:
         return chapterId
           ? null
@@ -534,8 +588,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         return effectSize && <CompareSolution effectSize={effectSize} isTextbook={!!chapterId} />
       case ExamStatusView.MyAnswers:
         return chapterId
-          ? textbookResult && <TextbookMyAnswer data={textbookResult} effectSize={effectSize} onCreateNote={handleOpenNoteDialogFromQuestion} onCreateQuestion={(q) => handleOpenQuestionDialog(null as any, q)} />
-          : resultData && <ExamMyAnswer data={resultData} categories={categoryResponses} effectSize={effectSize} onCreateNote={handleOpenNoteDialogFromQuestion} onCreateQuestion={(q) => handleOpenQuestionDialog(null as any, q)} />
+          ? textbookResult && <TextbookMyAnswer data={textbookResult} effectSize={effectSize} onCreateNote={stableOnCreateNoteFromQuestion} onCreateQuestion={stableOnCreateQuestion} />
+          : resultData && <ExamMyAnswer data={resultData} categories={categoryResponses} effectSize={effectSize} onCreateNote={stableOnCreateNoteFromQuestion} onCreateQuestion={stableOnCreateQuestion} />
       case ExamStatusView.QuestionAnalysis:
         return chapterId
           ? textbookResult && (
@@ -558,11 +612,25 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         return (
           <IncorrectAnswerNotes
             notesContainerProps={notesContainerProps}
-            onCreateNote={handleOpenNoteDialogCreateNote}
+            onCreateNote={stableOnCreateNote}
+          />
+        )
+      case ExamStatusView.Comments:
+        return (
+          <ExamComments
+            examSessionId={resultData?.examSessionId || examSessionId}
+            examCode={examCode || code}
+            title={chapterId ? textbookResult?.chapterName : resultData?.title}
+            textbookId={textbookId}
+            chapterId={chapterId}
+            questions={chapterId ? textbookResult?.studentQuestionResults : resultData?.questions}
+            studentScore={chapterId ? undefined : resultData?.score}
+            studentTopPercentile={chapterId ? undefined : resultData?.percentageAmongStudents}
+            studentSchoolName={resultData?.student?.schoolName}
           />
         )
       default:
-        return
+        return null
     }
   }
 
@@ -576,10 +644,10 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         <ActivityIndicator size="large" color={palette.main[500]} />
       </View>
     )}
-    <SlideDrawerRoot visible={isScreenFocused && (!!resultData || !!textbookResult)} onClose={onClose} backgroundColor={palette.grey[100]}>
+    <SlideDrawerRoot visible={isScreenFocused && (!!resultData || !!textbookResult || (examStatusView === ExamStatusView.Comments && !!(examSessionId || examCode || code)))} onClose={onClose || (() => navigate(Routes.Auth.Home))} backgroundColor={palette.grey[100]}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={onClose}>
-          <Ionicons name="chevron-back-outline" size={24} color={palette.grey[300]} />
+        <TouchableOpacity style={styles.backButton} onPress={onClose || (() => navigate(Routes.Auth.Home))}>
+          <Ionicons name="chevron-back-outline" size={24} color={palette.grey[800]} />
         </TouchableOpacity>
         <View>
           <Text style={{ fontSize: 16, fontWeight: 600, color: '#222222' }}>{t('exam_results')}</Text>
@@ -824,28 +892,45 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         </View>
       </View>
       <View style={styles.container}>
-        <View style={styles.tabs}>
-          {examStatusViewOptions(t, chapterId).map(({ label, value }, index) => {
-            const active = value === examStatusView
-            return (
-              <Pressable
-                key={index}
-                onPress={() => handleChangeExamStatusView(value)}
-                style={[styles.tabButton, active && styles.tabButtonActive]}
-              >
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>{t(label)}</Text>
-              </Pressable>
-            )
-          })}
+        <View style={styles.tabsWrapper}>
+          {tabRows.map((rowTabs, rowIndex) => (
+            <View key={rowIndex} style={[styles.tabRow, rowIndex > 0 && styles.tabRowBorderTop]}>
+              {rowTabs.map(({ label, value }, index) => {
+                const active = value === examStatusView
+                const isCommentTab = value === ExamStatusView.Comments
+                return (
+                  <Pressable
+                    key={value ?? index}
+                    onPress={() => handleChangeExamStatusView(value)}
+                    style={[styles.tabButton, active && styles.tabButtonActive]}
+                  >
+                    <View style={styles.tabContent}>
+                      <Text
+                        numberOfLines={2}
+                        style={[styles.tabText, active && styles.tabTextActive]}
+                      >
+                        {t(label)}
+                      </Text>
+                      {isCommentTab && isStudent && (
+                        <View style={styles.commentBadge} />
+                      )}
+                    </View>
+                  </Pressable>
+                )
+              })}
+            </View>
+          ))}
         </View>
-        {resultData && (
+        {(resultData || textbookResult) && (
           <View
             style={{ flexDirection: 'row', paddingHorizontal: 20, paddingVertical: 8, gap: 10, alignItems: 'center', backgroundColor: '#fff' }}
           >
-            <Text style={{ color: '#222222', fontSize: 12, fontWeight: '600' }}>{resultData?.subjectName}</Text>
+            <Text style={{ color: '#222222', fontSize: 12, fontWeight: '600' }}>
+              {resultData?.subjectName || textbookResult?.subjectName || ''}
+            </Text>
             <View style={{ height: 12, width: 2, backgroundColor: palette.grey[300] }} />
             <TextTooltip
-              text={resultData?.title || ''}
+              text={resultData?.title || textbookResult?.chapterName || ''}
               numberOfLines={1}
               textStyle={{ color: '#222222', fontSize: 12, fontWeight: '400' }}
               containerStyle={{ flex: 1 }}
@@ -854,7 +939,10 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         )}
         {FEATURE_MYWRONGNOTE && isStudent && !chapterId && !!resultData?.examSessionId && !isWrongNoteHandover && (
           <TouchableOpacity
-            style={styles.wrongNoteLink}
+            style={[
+              styles.wrongNoteLink,
+              examStatusView === ExamStatusView.Comments && styles.wrongNoteLinkComments
+            ]}
             activeOpacity={0.8}
             onPress={() =>
               navigate(Routes.Auth.MyWrongNote, {
@@ -868,7 +956,31 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
             <Text style={styles.wrongNoteLinkText}>{t('mywrongnote_open_hub')}</Text>
           </TouchableOpacity>
         )}
-        <View style={styles.contentContainer}>{renderBody()}</View>
+        <View
+          style={[
+            styles.contentContainer,
+            FEATURE_MYWRONGNOTE && isStudent && !chapterId && !!resultData?.examSessionId && !isWrongNoteHandover && styles.contentContainerWithWrongNote,
+            examStatusView === ExamStatusView.Comments && styles.commentsContentContainer
+          ]}
+        >
+          {!mountedTabs.has(examStatusView) && (
+            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+              <ActivityIndicator size="small" color={palette.main[600]} />
+            </View>
+          )}
+          {Array.from(mountedTabs).map((tab) => {
+            const isActiveTab = tab === examStatusView
+            return (
+              <View
+                key={tab}
+                style={{ flex: 1, display: isActiveTab ? 'flex' : 'none' }}
+                pointerEvents={isActiveTab ? 'auto' : 'none'}
+              >
+                {renderTabContent(tab)}
+              </View>
+            )
+          })}
+        </View>
       </View>
       {!!textbookResult && (
         <View style={styles.bottomBar}>
@@ -901,21 +1013,6 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
           </View>
         </View>
       )}
-      <View style={{ opacity: 0, position: 'absolute', top: -9999 }} pointerEvents="none">
-        <PrintExamResult
-          contentRef={contentRef as any}
-          categoryResponses={categoryResponses}
-          resultData={resultData}
-          overallChartContainer={overallChartContainer}
-          categoriesOverallChartContainer={categoriesOverallChartContainer}
-          overallTimeChartContainer={overallTimeChartContainer}
-          chapterId={chapterId ?? 0}
-          openProblem={openProblem}
-          setOpenProblem={setOpenProblem}
-          longTimeSpend={longTimeSpend}
-          textbookResult={textbookResult}
-        />
-      </View>
       {!!selectedNoteView && (
         <NoteDrawer
           open={!!selectedNoteView}
@@ -932,53 +1029,65 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
           }}
         />
       )}
-      <CreateNewQuestionDialog
-        examSessionId={resultData?.examSessionId}
-        studentTextbookId={textbookResult?.studentTextbookSessionId}
-        handleCreateQuestion={handleCreateQuestion}
-        openCreateQuestionDialog={isOpenQuestionDialog}
-        onCloseCreateQuestion={handleCloseQuestionDialog}
-        questionOptions={questionOptions}
-        selectedQuestion={selectedQuestion}
-      />
-      <ConfirmDialog
-        open={openDeleteNoteDialog}
-        toggle={handleCloseDeleteDialog}
-        onConfirm={handleDeleteNote}
-        text={t('are_you_sure_you_want_to_delete_the_note')}
-        title={t('delete_note')}
-        okText={t('delete_note')}
-        cancelText={t('cancel')}
-        isDelete
-      />
-      <ConfirmDialog
-        open={!!isOpenConfirmRestartExamDialog}
-        toggle={() => handleCloseConfirmRestartExamDialog?.()}
-        text={t('are_you_sure_you_want_to_restart_the_exam')}
-        onConfirm={() => {
-          handleCloseConfirmRestartExamDialog?.()
-          onClose?.()
-          handleRestartExam?.()
-        }}
-      />
-      <StartPageDialog
-        options={startPageOptions}
-        t={t}
-        loading={false}
-        open={isOpenStartPageDialog}
-        onClose={() => setOpenStartPageDialog(false)}
-        onSubmit={handleStartFromPage}
-      />
-      <ConfirmDialog
-        open={isOpenRestartConfirmDialog}
-        toggle={() => setOpenRestartConfirmDialog(false)}
-        title={t('solve_again')}
-        text={t('this_will_delete_the_previous_one')}
-        okText={t('solve_again')}
-        cancelText={t('cancel')}
-        onConfirm={handleConfirmRestartResultPart}
-      />
-      <ExamNoteDialog examResultData={resultData} textbookResult={textbookResult} {...noteDialogProps} selectedQuestion={selectedQuestion} />
+      {isOpenQuestionDialog && (
+        <CreateNewQuestionDialog
+          examSessionId={resultData?.examSessionId}
+          studentTextbookId={textbookResult?.studentTextbookSessionId}
+          handleCreateQuestion={handleCreateQuestion}
+          openCreateQuestionDialog={isOpenQuestionDialog}
+          onCloseCreateQuestion={handleCloseQuestionDialog}
+          questionOptions={questionOptions}
+          selectedQuestion={selectedQuestion}
+        />
+      )}
+      {openDeleteNoteDialog && (
+        <ConfirmDialog
+          open={openDeleteNoteDialog}
+          toggle={handleCloseDeleteDialog}
+          onConfirm={handleDeleteNote}
+          text={t('are_you_sure_you_want_to_delete_the_note')}
+          title={t('delete_note')}
+          okText={t('delete_note')}
+          cancelText={t('cancel')}
+          isDelete
+        />
+      )}
+      {!!isOpenConfirmRestartExamDialog && (
+        <ConfirmDialog
+          open={!!isOpenConfirmRestartExamDialog}
+          toggle={() => handleCloseConfirmRestartExamDialog?.()}
+          text={t('are_you_sure_you_want_to_restart_the_exam')}
+          onConfirm={() => {
+            handleCloseConfirmRestartExamDialog?.()
+            onClose?.()
+            handleRestartExam?.()
+          }}
+        />
+      )}
+      {isOpenStartPageDialog && (
+        <StartPageDialog
+          options={startPageOptions}
+          t={t}
+          loading={false}
+          open={isOpenStartPageDialog}
+          onClose={() => setOpenStartPageDialog(false)}
+          onSubmit={handleStartFromPage}
+        />
+      )}
+      {isOpenRestartConfirmDialog && (
+        <ConfirmDialog
+          open={isOpenRestartConfirmDialog}
+          toggle={() => setOpenRestartConfirmDialog(false)}
+          title={t('solve_again')}
+          text={t('this_will_delete_the_previous_one')}
+          okText={t('solve_again')}
+          cancelText={t('cancel')}
+          onConfirm={handleConfirmRestartResultPart}
+        />
+      )}
+      {noteDialogProps.open && (
+        <ExamNoteDialog examResultData={resultData} textbookResult={textbookResult} {...noteDialogProps} selectedQuestion={selectedQuestion} />
+      )}
     </SlideDrawerRoot>
     </>
   )
@@ -998,11 +1107,15 @@ const styles = ScaledSheet.create({
     alignItems: 'center',
     gap: '6@ms',
     marginHorizontal: '20@ms',
-    marginBottom: '8@ms',
+    marginTop: '12@ms',
+    marginBottom: 0,
     paddingVertical: '10@ms',
     paddingHorizontal: '12@ms',
     borderRadius: '10@ms',
     backgroundColor: palette.main[50]
+  },
+  wrongNoteLinkComments: {
+    marginBottom: '12@ms'
   },
   wrongNoteLinkText: {
     fontSize: '13@ms',
@@ -1021,32 +1134,55 @@ const styles = ScaledSheet.create({
     paddingVertical: '16@ms',
     backgroundColor: '#fff'
   },
-  tabs: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: '12@ms',
+  tabsWrapper: {
     borderBottomWidth: '1@ms',
     borderTopWidth: '1@ms',
     borderColor: palette.grey[100],
     backgroundColor: '#fff'
   },
+  tabRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch'
+  },
+  tabRowBorderTop: {
+    borderTopWidth: '1@ms',
+    borderColor: palette.grey[100],
+    backgroundColor: '#fff'
+  },
   tabButton: {
-    width: '30%',
+    flexGrow: 1,
+    flexShrink: 1,
+    paddingHorizontal: '4@ms',
+    paddingVertical: '9@ms',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: '8@ms'
+    justifyContent: 'center'
   },
   tabButtonActive: {
     backgroundColor: palette.main[600]
   },
+  tabContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '4@ms'
+  },
   tabText: {
-    fontSize: '14@ms',
+    fontSize: '12@ms',
     fontWeight: '500',
-    lineHeight: '22@ms',
+    lineHeight: '16@ms',
+    textAlign: 'center',
+    flexShrink: 1,
     color: palette.grey[400]
   },
   tabTextActive: {
     color: '#FFFF'
+  },
+  commentBadge: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#ef4444',
+    marginLeft: 2
   },
   backButton: {
     flexDirection: 'row',
@@ -1058,14 +1194,6 @@ const styles = ScaledSheet.create({
     color: palette.grey[900]
   },
   action: { paddingHorizontal: '24@ms', gap: '8@ms', flexDirection: 'row', justifyContent: 'space-between' },
-  printButton: {
-    paddingVertical: '8@ms'
-  },
-  printText: {
-    ...TYPO.button2,
-    fontWeight: 700,
-    color: palette.grey[900]
-  },
   restartButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1137,6 +1265,9 @@ const styles = ScaledSheet.create({
     backgroundColor: palette.grey[100],
     paddingBottom: '40@ms'
   },
+  contentContainerWithWrongNote: {
+    paddingTop: '12@ms'
+  },
   bottomBar: {
     borderTopWidth: '1@ms',
     borderColor: palette.grey[100],
@@ -1190,5 +1321,11 @@ const styles = ScaledSheet.create({
     fontSize: '13@ms',
     fontWeight: '600',
     color: '#222222'
+  },
+  commentsContentContainer: {
+    flex: 1,
+    padding: 0,
+    paddingBottom: 0,
+    backgroundColor: '#fff'
   }
 })

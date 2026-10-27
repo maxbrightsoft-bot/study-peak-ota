@@ -359,4 +359,4 @@ const styles = ScaledSheet.create({
   }
 })
 
-export default MyAnswer
+export default React.memo(MyAnswer)

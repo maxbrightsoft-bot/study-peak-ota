@@ -59,7 +59,7 @@ const useOverallTimeChartContainer = ({
         return () => {
             cancelled = true
         }
-    }, [useBundle, examCode, isGetDataResult, JSON.stringify(categories), studentExamSessionId])
+    }, [useBundle, examCode, isGetDataResult, studentExamSessionId, chapterId])
     return useMemo(() => ({
         isLoading,
         categories

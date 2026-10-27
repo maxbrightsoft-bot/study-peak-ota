@@ -88,7 +88,7 @@ const SlideDrawerRoot: React.FC<SlideDrawerProps> = ({
       Animated.timing(backdropOpacity, {
         toValue: effectiveVisible ? 0.5 : 0,
         duration: 300,
-        useNativeDriver: false
+        useNativeDriver: true
       })
     ]).start()
 
@@ -128,6 +128,7 @@ const SlideDrawerRoot: React.FC<SlideDrawerProps> = ({
         </TouchableOpacity>
 
         <Animated.View
+          renderToHardwareTextureAndroid
           style={[
             styles.drawer,
             zIndex !== undefined && { zIndex: zIndex + 1, elevation: zIndex + 1 },
