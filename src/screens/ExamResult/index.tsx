@@ -3,8 +3,11 @@ import type { BottomTabScreenProps } from "@react-navigation/bottom-tabs"
 import { useFocusEffect, useIsFocused } from "@react-navigation/native"
 import type { ParamListBase } from "@react-navigation/native"
 import ExamResult from "@/containers/ExamResult/views"
-import { goBack, navigate } from "@/navigators/NavigationHelpers"
+import { navigate, resetToHome } from "@/navigators/NavigationHelpers"
 import { Routes } from "@/navigators/RouteName"
+import withMultiStudentSessionExamResult from "@/containers/ExamResult/hocs/withMultiStudentSessionExamResult";
+import { ExamStatusView } from "@/utils/enums";
+const MultiSessionExamResult = withMultiStudentSessionExamResult(ExamResult);
 
 type Props = BottomTabScreenProps<ParamListBase>
 
@@ -12,6 +15,7 @@ type ExamResultParams = {
   examCode?: string
   studentExamSessionId?: string
   examSessionId?: string
+  initialTab?: ExamStatusView
   wrongNoteQuestionSuperId?: number | string
   wrongNoteNoteId?: number | string
   wrongNoteReadOnly?: boolean
@@ -44,6 +48,7 @@ const ExamResultScreen = ({ route, navigation }: Props) => {
   const examCode = params?.examCode
   const studentExamSessionId = params?.studentExamSessionId
   const examSessionId = params?.examSessionId
+  const initialTab = params?.initialTab
   const wrongNoteQuestionSuperId = toNumber(params?.wrongNoteQuestionSuperId)
   const wrongNoteNoteId = toNumber(params?.wrongNoteNoteId)
   const wrongNoteReadOnly = params?.wrongNoteReadOnly === true
@@ -81,10 +86,12 @@ const ExamResultScreen = ({ route, navigation }: Props) => {
   )
 
   return (
-    <ExamResult
+    <MultiSessionExamResult
+      route={route}
       examCode={examCode}
       studentExamSessionId={studentExamSessionId}
       examSessionId={examSessionId}
+      initialTab={initialTab}
       wrongNoteQuestionSuperId={wrongNoteQuestionSuperId}
       wrongNoteNoteId={wrongNoteNoteId}
       wrongNoteReadOnly={wrongNoteReadOnly}
@@ -104,10 +111,27 @@ const ExamResultScreen = ({ route, navigation }: Props) => {
           navigate(returnTo)
           return
         }
-        try {
-          goBack()
-        } catch (_e) {
-          navigate(Routes.Auth.Home)
+        const currentState = navigation?.getState?.()
+        const parentState = navigation?.getParent?.()?.getState?.()
+        const hasTabHistory =
+          currentState?.type === "tab" &&
+          Array.isArray(currentState.history) &&
+          currentState.history.length > 1
+        const hasParentStackHistory =
+          parentState?.type === "stack" &&
+          typeof parentState.index === "number" &&
+          parentState.index > 0 &&
+          Array.isArray(parentState.routes) &&
+          parentState.routes.length > 1
+
+        if ((hasTabHistory || hasParentStackHistory) && navigation?.canGoBack?.()) {
+          navigation.goBack()
+        } else {
+          try {
+            resetToHome({ refreshKey: Date.now() })
+          } catch (_e) {
+            navigate(Routes.Auth.Home)
+          }
         }
       }}
     />

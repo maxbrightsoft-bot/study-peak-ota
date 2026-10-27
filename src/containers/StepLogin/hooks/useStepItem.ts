@@ -33,7 +33,8 @@ const useStepItem = ({ values, errors, setFieldTouched }: Props) => {
   const { t } = useTranslation();
   const [isCheckPhoneNumber, setIsCheckPhoneNumber] = useState<boolean>(false)
 
-  const formatPhone = (text: string) => {
+  const formatPhone = (text?: string) => {
+    if (!text || typeof text !== 'string') return ''
     const cleaned = text.replace(/\D/g, "");
 
     const match = cleaned.match(/^(\d{0,3})(\d{0,3})(\d{0,4})$/);

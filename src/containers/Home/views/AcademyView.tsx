@@ -207,7 +207,9 @@ const AcademyView = () => {
                         style={styles.noticeTitle}
                       >
                         {recentNotice
-                          ? (recentNotice.isNote
+                          ? (recentNotice.isExamComment
+                              ? (stripHtml(recentNotice.content) || recentNotice.name)
+                              : recentNotice.isNote
                               ? (stripHtml(recentNotice.content) || recentNotice.name)
                               : (stripHtml(recentNotice.name) || stripHtml(recentNotice.content))) || t('no_notice')
                           : t('no_notice')}

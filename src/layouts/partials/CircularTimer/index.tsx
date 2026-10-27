@@ -41,7 +41,7 @@ const CircularTimer: FC<CircularTimerProps> = ({
               placeholder="0"
               placeholderTextColor={subject ? 'rgba(255,255,255,0.5)' : palette.grey[300]}
               onChangeText={(text) => {
-                const num = parseInt(text.replace(/[^0-9]/g, ''), 10) || 0;
+                const num = parseInt((text || '').replace(/[^0-9]/g, ''), 10) || 0;
                 onChange(num);
               }}
               keyboardType="number-pad"

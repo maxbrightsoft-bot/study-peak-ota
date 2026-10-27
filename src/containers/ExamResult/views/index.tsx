@@ -2,9 +2,10 @@ import { palette, TYPO } from '@/theme'
 import { Action, NoteResponse, Question, RestartTextbookRequest } from '@/utils/types'
 import { FontAwesome, FontAwesome5, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Platform, Pressable, Text, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, Platform, Pressable, StatusBar, Text, TouchableOpacity, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ScaledSheet } from 'react-native-size-matters'
-import { ExamStatusView } from '@/utils/enums'
+import { ExamStatusView, Role } from '@/utils/enums'
 import ExamMyAnswer from '@/containers/MyAnswer/views/ExamMyAnswer'
 import TextbookMyAnswer from '@/containers/MyAnswer/views/TextbookMyAnswer'
 import ExamQuestionAnalysis from '@/containers/QuestionAnalysis/views/ExamQuestionAnalysis'
@@ -29,9 +30,10 @@ import useQuestionTypesOverallChartContainer from '../hooks/useQuestionTypesOver
 import NoteDrawer from '@/containers/IncorrectAnswerNotes/components/NoteDrawer'
 import CompareSolution from '@/containers/CompareSolution'
 import SolutionOrderChart from '../components/SolutionOrderChart'
+import ExamComments from '../components/Comments'
 import SlideDrawerRoot from '@/components/ModalBase/SlideDrawerRoot'
 import { Menu, TouchableRipple } from 'react-native-paper'
-import { navigate } from '@/navigators/NavigationHelpers'
+import { currentScreen, navigate } from '@/navigators/NavigationHelpers'
 import { Routes } from '@/navigators/RouteName'
 import useAuthStore from '@/store/useAuthStore'
 import { FEATURE_MYWRONGNOTE } from '@/utils/constants'
@@ -43,7 +45,6 @@ type Props = {
   examSessionId?: any
   onClose?: () => void
   chapterId?: number
-  /** Textbook-level result opened from history (aggregated for `date`) */
   textbookId?: number
   date?: string
   studentId?: number
@@ -61,13 +62,27 @@ type Props = {
   /** The host screen has no content of its own: show a centered spinner until the student result has loaded. */
   showPendingLoader?: boolean
   onWrongNoteConsumed?: () => void
+  initialTab?: ExamStatusView
   onViewQA?: (studentId: number, sessionId?: number, questionId?: number, isTextbook?: boolean) => void
+  customHeader?: React.ReactNode
 }
 
-const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed }: Props) => {
+const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, initialTab, onWrongNoteConsumed, customHeader }: Props) => {
+  const insets = useSafeAreaInsets()
+  const topInset = Math.max(insets?.top || 0, Platform.OS === 'android' ? (StatusBar.currentHeight || 0) : 0)
+  const isParentMode = !!useAuthStore(state => state.parentViewMode?.isActive)
   // Both chapter and textbook results share the same textbook UI branches
   const chapterId = chapterIdProp || textbookId
-  const isStudent = useAuthStore(state => state.user)?.roles?.includes('Student')
+  const user = useAuthStore(state => state.user)
+  const isStudent = user?.roles?.includes('Student')
+  // The comment badge is for students only, not for staff accounts that also hold the Student role
+  const isStudentOnly = Boolean(
+    user?.roles?.includes(Role.Student) &&
+    !user?.roles?.includes(Role.Teacher) &&
+    !user?.roles?.includes(Role.Admin) &&
+    !user?.roles?.includes(Role.AcademyAdmin) &&
+    !user?.roles?.includes(Role.AcademyAdminTeacher)
+  )
   const {
     t,
     contentRef,
@@ -96,9 +111,16 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     wrongNoteReviewerName,
     wrongNoteReviewedAt,
     onWrongNoteConsumed,
+    initialTab,
     isPrint: false,
     onClose
   })
+
+  const tabRows = useMemo(() => {
+    const tabs = examStatusViewOptions(t, chapterId)
+    const midIndex = Math.ceil(tabs.length / 2)
+    return [tabs.slice(0, midIndex), tabs.slice(midIndex)]
+  }, [t, chapterId])
 
   // const {
   //       isLoadingLatestSession,
@@ -290,7 +312,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         })
       } catch {}
 
-      // Tìm firstQuestion chuẩn xác nhất từ allBookQuestions của giáo trình (theo đúng thứ tự hiển thị của DoTextbook)
+      // T챙m firstQuestion chu梳쯰 x찼c nh梳쩿 t沼?allBookQuestions c沼쬪 gi찼o tr챙nh (theo 휃첬ng th沼?t沼?hi沼긪 th沼?c沼쬪 DoTextbook)
       const resultQuestionIds = new Set(questions.map((q: any) => q.questionId || q.id))
       const bookFirstQuestion = allBookQuestions.find(
         (q: any) => resultQuestionIds.has(q.id) || resultQuestionIds.has(q.questionId)
@@ -315,7 +337,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         firstQuestion = sortedQuestions[0]
       }
 
-      // 1. Duyệt qua TẤT CẢ questions có trong result này để lấy chính xác dải trang [minPage, maxPage]
+      // 1. Duy沼뇍 qua T梳짽 C梳?questions c처 trong result n횪y 휃沼?l梳쪅 ch챠nh x찼c d梳즜 trang [minPage, maxPage]
       questions.forEach((q: any) => {
         const pageInfo = questionToPageMap.get(q.id) || groupPageMap.get(q.questionGroupId)
         const pFrom = q.pageNumber || q.pageFrom || q.page || pageInfo?.pageFrom
@@ -331,7 +353,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         }
       })
 
-      // 2. Kết hợp với questionGroups từ textbookResult
+      // 2. K梳퓍 h沼즤 v沼쌻 questionGroups t沼?textbookResult
       textbookResult?.questionGroups?.forEach((g: any) => {
         const pFrom = g.pageFrom || g.chapterPageFrom || g.parentChapterPageFrom
         const pTo = g.pageTo || g.chapterPageTo || g.parentChapterPageTo || pFrom
@@ -341,7 +363,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         }
       })
 
-      // 3. Kết hợp với chapter đang xem trong textbookDetail (và subChapters)
+      // 3. K梳퓍 h沼즤 v沼쌻 chapter 휃ang xem trong textbookDetail (v횪 subChapters)
       const targetChapterId = chapterId || textbookResult?.id
       const findChapterRecursive = (chapters: any[] = []): any => {
         for (const c of chapters) {
@@ -433,46 +455,61 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     setSelectedNoteView(undefined)
   }
 
-  const overallChartContainer = useOverallChartContainer(
-    examCode ?? '',
+  const { useBundle, overallBundle, idLinkAccount } = examResultData
+
+  const overallChartContainer = useOverallChartContainer({
+    examCode: examCode ?? '',
     studentExamSessionId,
-    code ?? '',
-    chapterId ?? 0
-  )
+    code: code ?? '',
+    chapterId: chapterId ?? 0,
+    useBundle,
+    preloaded: overallBundle?.overall,
+    idLinkAccount
+  })
 
-  const categoriesOverallChartContainer = useCategoriesOverallChartContainer(
-    examResultData.resultData,
-    examCode || code || '',
+  const categoriesOverallChartContainer = useCategoriesOverallChartContainer({
+    examResultData: examResultData.resultData,
+    examCode: examCode || code || '',
     studentExamSessionId,
-    chapterId ?? 0,
-    false
-  )
+    chapterId: chapterId ?? 0,
+    useBundle,
+    preloaded: overallBundle?.overallCategories,
+    idLinkAccount
+  })
 
-  const subcategoriesOverallChartContainer = useCategoriesOverallChartContainer(
-    examResultData.resultData,
-    examCode || code || '',
+  const subcategoriesOverallChartContainer = useCategoriesOverallChartContainer({
+    examResultData: examResultData.resultData,
+    examCode: examCode || code || '',
     studentExamSessionId,
-    chapterId ?? 0,
-    true
-  )
+    chapterId: chapterId ?? 0,
+    useSubcategories: true,
+    useBundle,
+    preloaded: overallBundle?.overallSubcategories,
+    idLinkAccount
+  })
 
-  const questionTypesOverallChartContainer = useQuestionTypesOverallChartContainer(
-    examResultData.resultData,
-    examCode || code || '',
+  const questionTypesOverallChartContainer = useQuestionTypesOverallChartContainer({
+    examResultData: examResultData.resultData,
+    examCode: examCode || code || '',
     studentExamSessionId,
-    chapterId ?? 0,
-    true
-  )
+    chapterId: chapterId ?? 0,
+    useBundle,
+    preloaded: overallBundle?.overallQuestionTypes,
+    idLinkAccount
+  })
 
-  const overallTimeChartContainer = useOverallTimeChartContainer(
-    examCode || code || '',
+  const overallTimeChartContainer = useOverallTimeChartContainer({
+    examCode: examCode || code || '',
     studentExamSessionId,
-    chapterId ?? 0
-  )
+    chapterId: chapterId ?? 0,
+    useBundle,
+    preloaded: overallBundle?.questionTimes,
+    idLinkAccount
+  })
 
-
-
-  const noteItemActions: Action<NoteResponse>[] = [
+  const noteItemActions: Action<NoteResponse>[] = isParentMode
+    ? []
+    : [
     {
       label: 'edit_note',
       startIcon: <Ionicons name="create-outline" size={19} color={palette.grey[700]} />,
@@ -551,6 +588,17 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
             onCreateNote={handleOpenNoteDialogCreateNote}
           />
         )
+      case ExamStatusView.Comments:
+        return (
+          <ExamComments
+            examSessionId={resultData?.examSessionId || examSessionId}
+            examCode={examCode || code}
+            title={chapterId ? textbookResult?.chapterName : resultData?.title}
+            textbookId={textbookId}
+            chapterId={chapterId}
+            questions={chapterId ? textbookResult?.studentQuestionResults : resultData?.questions}
+          />
+        )
       default:
         return
     }
@@ -558,6 +606,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
 
   const isPending =
     showPendingLoader && !chapterId && !!(examCode || code) && !resultData && !examResultData.errorMessage
+  const hasPendingError =
+    showPendingLoader && !chapterId && !resultData && !textbookResult && !!examResultData.errorMessage
 
   return (
     <>
@@ -566,10 +616,35 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         <ActivityIndicator size="large" color={palette.main[500]} />
       </View>
     )}
-    <SlideDrawerRoot visible={isScreenFocused && (!!resultData || !!textbookResult)} onClose={onClose} backgroundColor={palette.grey[100]}>
+<<<<<<< HEAD
+    {hasPendingError && (
+      <View
+        style={[
+          styles.pendingErrorContainer,
+          { paddingTop: topInset, paddingBottom: insets?.bottom || 0 }
+        ]}
+        testID="exam-result-error"
+      >
+        {customHeader ? (
+          customHeader
+        ) : (
+          <View style={styles.header}>
+            <TouchableOpacity style={styles.backButton} onPress={onClose}>
+              <Ionicons name="chevron-back-outline" size={24} color={palette.grey[700]} />
+            </TouchableOpacity>
+            <View>
+              <Text style={{ fontSize: 16, fontWeight: '600', color: '#222222' }}>{t('exam_results')}</Text>
+            </View>
+            <View style={styles.backButton} />
+          </View>
+        )}
+        <View style={styles.pending}>
+          <Text style={styles.pendingErrorText}>{examResultData.errorMessage}</Text>
+=======
+    <SlideDrawerRoot visible={isScreenFocused && !isPending && (!!resultData || !!textbookResult || !!examSessionId || !!examCode || !!code)} onClose={onClose || (() => navigate(Routes.Auth.Home))} backgroundColor={palette.grey[100]}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={onClose}>
-          <Ionicons name="chevron-back-outline" size={24} color={palette.grey[300]} />
+        <TouchableOpacity style={styles.backButton} onPress={onClose || (() => navigate(Routes.Auth.Home))}>
+          <Ionicons name="chevron-back-outline" size={24} color={palette.grey[800]} />
         </TouchableOpacity>
         <View>
           <Text style={{ fontSize: 16, fontWeight: 600, color: '#222222' }}>{t('exam_results')}</Text>
@@ -811,38 +886,320 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
               </>
             )}
           </Menu>}
+>>>>>>> 70490366 (feat: exam result comments)
         </View>
       </View>
-      <View style={styles.container}>
-        <View style={styles.tabs}>
-          {examStatusViewOptions(t, chapterId).map(({ label, value }, index) => {
-            const active = value === examStatusView
-            return (
-              <Pressable
-                key={index}
-                onPress={() => handleChangeExamStatusView(value)}
-                style={[styles.tabButton, active && styles.tabButtonActive]}
-              >
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>{t(label)}</Text>
-              </Pressable>
-            )
-          })}
+    )}
+    <SlideDrawerRoot visible={isScreenFocused && (!!resultData || !!textbookResult)} onClose={onClose} backgroundColor={palette.grey[100]}>
+      {customHeader ? (
+        customHeader
+      ) : (
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.backButton} onPress={onClose}>
+            <Ionicons name="chevron-back-outline" size={24} color={palette.grey[300]} />
+          </TouchableOpacity>
+          <View>
+            <Text style={{ fontSize: 16, fontWeight: 600, color: '#222222' }}>{t('exam_results')}</Text>
+          </View>
+          <View>
+            {(resultData || textbookResult) && <Menu
+              visible={openActionMenu}
+              onDismiss={handleCloseActionMenu}
+              anchorPosition="bottom"
+              anchor={
+                (resultData && isParentMode || !isParentMode) &&
+                <TouchableOpacity
+                  onPress={handleOpenActionMenu}
+                  hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }}
+                  style={{ padding: 10, margin: -10, justifyContent: 'center', alignItems: 'center' }}
+                  activeOpacity={0.7}
+                >
+                  <MaterialCommunityIcons name="dots-vertical" size={26} color={palette.grey[700]} />
+                </TouchableOpacity>
+              }
+              contentStyle={{
+                backgroundColor: '#FFF',
+                paddingVertical: 4,
+                borderRadius: 12,
+                overflow: 'hidden',
+                minWidth: 250,
+                top: Platform.OS === 'ios' ? -50 : 10
+              }}
+            >
+              {resultData ? (
+                <>
+                  <TouchableRipple
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      borderColor: '#E0E0E0'
+                    }}
+                    onPress={() => {
+                      handleCloseActionMenu()
+                      onClose?.()
+                      navigate(Routes.Auth.StudentExamHistory, { examCode, examSessionId })
+                    }}
+                  >
+                    <View
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        paddingVertical: 12,
+                        gap: 12
+                      }}
+                    >
+                      <FontAwesome5 name="history" size={18} color={palette.main[600]} />
+                      <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('history')}</Text>
+                    </View>
+                  </TouchableRipple>
+                  {!isParentMode && (<>
+                    <TouchableRipple
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        borderColor: '#E0E0E0'
+                      }}
+                      onPress={(e) => {
+                        handleCloseActionMenu()
+                        handleOpenQuestionDialog(e);
+                      }}
+                    >
+                      <View
+                        style={{
+                          flex: 1,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          paddingVertical: 12,
+                          gap: 12
+                        }}
+                      >
+                        <Ionicons name="chatbubble-ellipses" size={18} color={palette.main[600]} />
+                        <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('ask_a_question2')}</Text>
+                      </View>
+                    </TouchableRipple>
+                    <TouchableRipple
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        borderColor: '#E0E0E0'
+                      }}
+                      onPress={() => {
+                        handleCloseActionMenu()
+                        handleOpenConfirmRestartExamDialog()
+                      }}
+                    >
+                      <View
+                        style={{
+                          flex: 1,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          paddingVertical: 12,
+                          gap: 12
+                        }}
+                      >
+                        <FontAwesome name="refresh" size={18} color="#3498db" />
+                        <Text style={{ fontWeight: '600', color: '#3498db' }}>{t('restart_exam')}</Text>
+                      </View>
+                    </TouchableRipple>
+                    {isLatestSessionUnfinished && (
+                      <TouchableRipple
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          borderColor: '#E0E0E0'
+                        }}
+                        onPress={() => {
+                          handleCloseActionMenu()
+                          handleSolveExam()
+                        }}
+                      >
+                        <View
+                          style={{
+                            flex: 1,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            paddingVertical: 12,
+                            gap: 12
+                          }}
+                        >
+                          <FontAwesome5 name="edit" size={18} color="#3498db" />
+                          <Text style={{ fontWeight: '600', color: '#3498db' }}>{t('solve_undone_questions')}</Text>
+                        </View>
+                      </TouchableRipple>
+                    )}
+                  </>)}
+                </>
+              ) : (
+                <>
+                  <TouchableRipple
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      borderColor: '#E0E0E0'
+                    }}
+                    onPress={() => {
+                      handleCloseActionMenu()
+                      handleDoTextbook()
+                    }}
+                  >
+                    <View
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        paddingVertical: 12,
+                        gap: 12
+                      }}
+                    >
+                      <FontAwesome5 name="edit" size={18} color={palette.main[600]} />
+                      <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('continue_solving')}</Text>
+                    </View>
+                  </TouchableRipple>
+                  {!isMockTextbook && (
+                    <TouchableRipple
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        borderColor: '#E0E0E0'
+                      }}
+                      onPress={() => {
+                        handleCloseActionMenu()
+                        setOpenStartPageDialog(true)
+                      }}
+                    >
+                      <View
+                        style={{
+                          flex: 1,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          paddingVertical: 12,
+                          gap: 12
+                        }}
+                      >
+                        <Ionicons name="book-outline" size={18} color={palette.main[600]} />
+                        <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('unravel_from_page')}</Text>
+                      </View>
+                    </TouchableRipple>
+                  )}
+                  <TouchableRipple
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      borderColor: '#E0E0E0'
+                    }}
+                    onPress={() => {
+                      handleCloseActionMenu()
+                      setOpenRestartConfirmDialog(true)
+                    }}
+                  >
+                    <View
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        paddingVertical: 12,
+                        gap: 12
+                      }}
+                    >
+                      <FontAwesome name="refresh" size={18} color="#3498db" />
+                      <Text style={{ fontWeight: '600', color: '#3498db' }}>{t('solve_again')}</Text>
+                    </View>
+                  </TouchableRipple>
+                  <TouchableRipple
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      borderColor: '#E0E0E0'
+                    }}
+                    onPress={(e) => {
+                      handleCloseActionMenu()
+                      handleOpenQuestionDialog(e)
+                    }}
+                  >
+                    <View
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        paddingVertical: 12,
+                        gap: 12
+                      }}
+                    >
+                      <Ionicons name="chatbubble-ellipses" size={18} color={palette.main[600]} />
+                      <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('ask_a_question2')}</Text>
+                    </View>
+                  </TouchableRipple>
+                </>
+              )}
+            </Menu>}
+          </View>
         </View>
-        {resultData && (
+      )}
+      <View style={styles.container}>
+        <View style={styles.tabsWrapper}>
+          {tabRows.map((rowTabs, rowIndex) => (
+            <View key={rowIndex} style={[styles.tabRow, rowIndex > 0 && styles.tabRowBorderTop]}>
+              {rowTabs.map(({ label, value }, index) => {
+                const active = value === examStatusView
+                const isCommentTab = value === ExamStatusView.Comments
+                return (
+                  <Pressable
+                    key={value ?? index}
+                    onPress={() => handleChangeExamStatusView(value)}
+                    style={[styles.tabButton, active && styles.tabButtonActive]}
+                  >
+                    <View style={styles.tabContent}>
+                      {isCommentTab && (
+                        <Ionicons
+                          name="chatbubble-ellipses"
+                          size={14}
+                          color={active ? '#fff' : palette.grey[600]}
+                        />
+                      )}
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.75}
+                        style={[styles.tabText, active && styles.tabTextActive]}
+                      >
+                        {t(label)}
+                      </Text>
+                      {isCommentTab && isStudentOnly && (
+                        <View style={styles.commentBadge} />
+                      )}
+                    </View>
+                  </Pressable>
+                )
+              })}
+            </View>
+          ))}
+        </View>
+        {(resultData || textbookResult) && (
           <View
             style={{ flexDirection: 'row', paddingHorizontal: 20, paddingVertical: 8, gap: 10, alignItems: 'center', backgroundColor: '#fff' }}
           >
-            <Text style={{ color: '#222222', fontSize: 12, fontWeight: '600' }}>{resultData?.subjectName}</Text>
+            <Text style={{ color: '#222222', fontSize: 12, fontWeight: '600' }}>
+              {resultData?.subjectName || textbookResult?.subjectName || ''}
+            </Text>
             <View style={{ height: 12, width: 2, backgroundColor: palette.grey[300] }} />
             <TextTooltip
-              text={resultData?.title || ''}
+              text={resultData?.title || textbookResult?.chapterName || ''}
               numberOfLines={1}
               textStyle={{ color: '#222222', fontSize: 12, fontWeight: '400' }}
               containerStyle={{ flex: 1 }}
             />
           </View>
         )}
-        {FEATURE_MYWRONGNOTE && isStudent && !chapterId && !!resultData?.examSessionId && !isWrongNoteHandover && (
+        {FEATURE_MYWRONGNOTE && !chapterId && !!resultData?.examSessionId && !isWrongNoteHandover && (
           <TouchableOpacity
             style={styles.wrongNoteLink}
             activeOpacity={0.8}
@@ -858,9 +1215,17 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
             <Text style={styles.wrongNoteLinkText}>{t('mywrongnote_open_hub')}</Text>
           </TouchableOpacity>
         )}
-        <View style={styles.contentContainer}>{renderBody()}</View>
+        <View
+          style={[
+            styles.contentContainer,
+,
+
+          ]}
+        >
+          {renderBody()}
+        </View>
       </View>
-      {!!textbookResult && (
+      {!isParentMode && !!textbookResult && (
         <View style={styles.bottomBar}>
           <View style={styles.bottomBarContainer}>
             <TouchableOpacity
@@ -983,12 +1348,22 @@ const styles = ScaledSheet.create({
     justifyContent: 'center',
     backgroundColor: palette.common.white
   },
+  pendingErrorContainer: {
+    flex: 1,
+    backgroundColor: palette.common.white
+  },
+  pendingErrorText: {
+    color: palette.grey[600],
+    fontSize: '15@ms',
+    textAlign: 'center',
+    paddingHorizontal: '24@ms'
+  },
   wrongNoteLink: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: '6@ms',
     marginHorizontal: '20@ms',
-    marginBottom: '8@ms',
+    marginTop: '10@ms',
     paddingVertical: '10@ms',
     paddingHorizontal: '12@ms',
     borderRadius: '10@ms',
@@ -1011,36 +1386,57 @@ const styles = ScaledSheet.create({
     paddingVertical: '16@ms',
     backgroundColor: '#fff'
   },
-  tabs: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: '12@ms',
+  tabsWrapper: {
     borderBottomWidth: '1@ms',
     borderTopWidth: '1@ms',
     borderColor: palette.grey[100],
     backgroundColor: '#fff'
   },
+  tabRow: {
+    flexDirection: 'row',
+    alignItems: 'center'
+  },
+  tabRowBorderTop: {
+    borderTopWidth: '1@ms',
+    borderColor: palette.grey[100],
+    backgroundColor: '#fff'
+  },
   tabButton: {
-    width: '30%',
+    flex: 1,
+    paddingHorizontal: '2@ms',
+    paddingVertical: '9@ms',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: '8@ms'
+    justifyContent: 'center'
   },
   tabButtonActive: {
     backgroundColor: palette.main[600]
   },
+  tabContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: '4@ms'
+  },
   tabText: {
-    fontSize: '14@ms',
+    fontSize: '12@ms',
     fontWeight: '500',
-    lineHeight: '22@ms',
+    lineHeight: '18@ms',
     color: palette.grey[400]
   },
   tabTextActive: {
     color: '#FFFF'
   },
+  commentBadge: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#ef4444',
+    marginLeft: 2
+  },
   backButton: {
-    flexDirection: 'row',
-    alignItems: 'center'
+    width: '40@ms',
+    height: '40@ms',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   backText: {
     ...TYPO.button2,
@@ -1127,6 +1523,9 @@ const styles = ScaledSheet.create({
     backgroundColor: palette.grey[100],
     paddingBottom: '40@ms'
   },
+  contentContainerWithWrongNote: {
+    paddingTop: '10@ms'
+  },
   bottomBar: {
     borderTopWidth: '1@ms',
     borderColor: palette.grey[100],
@@ -1180,5 +1579,11 @@ const styles = ScaledSheet.create({
     fontSize: '13@ms',
     fontWeight: '600',
     color: '#222222'
+  },
+  commentsContentContainer: {
+    flex: 1,
+    padding: 0,
+    paddingBottom: 0,
+    backgroundColor: '#fff'
   }
 })
