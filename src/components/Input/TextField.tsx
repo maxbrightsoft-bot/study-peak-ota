@@ -129,9 +129,9 @@ const TextField = ({
 
   const _onChangeText = useCallback(
     (text: string) => {
-      let cleanedText = text
+      let cleanedText = text || ''
       if (isExamCode) {
-        cleanedText = text.replace(/[^a-zA-Z0-9]/g, "")
+        cleanedText = (text || '').replace(/[^a-zA-Z0-9]/g, "")
         if (text !== cleanedText) {
           resolvedRef.current?.setNativeProps({ text: cleanedText })
         }
