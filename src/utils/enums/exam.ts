@@ -36,7 +36,8 @@ export enum ExamStatusView {
   SolutionOrder,
   CompareSolution,
   QuestionAnalysis,
-  IncorrectAnswerNotes
+  IncorrectAnswerNotes,
+  Comments
 }
 
 export enum AnswerResponseSignal {

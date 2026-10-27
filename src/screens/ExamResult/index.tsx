@@ -5,6 +5,7 @@ import type { ParamListBase } from "@react-navigation/native"
 import ExamResult from "@/containers/ExamResult/views"
 import { goBack, navigate } from "@/navigators/NavigationHelpers"
 import { Routes } from "@/navigators/RouteName"
+import { ExamStatusView } from "@/utils/enums"
 
 type Props = BottomTabScreenProps<ParamListBase>
 
@@ -12,6 +13,7 @@ type ExamResultParams = {
   examCode?: string
   studentExamSessionId?: string
   examSessionId?: string
+  initialTab?: ExamStatusView
   wrongNoteQuestionSuperId?: number | string
   wrongNoteNoteId?: number | string
   wrongNoteReadOnly?: boolean
@@ -44,6 +46,7 @@ const ExamResultScreen = ({ route, navigation }: Props) => {
   const examCode = params?.examCode
   const studentExamSessionId = params?.studentExamSessionId
   const examSessionId = params?.examSessionId
+  const initialTab = params?.initialTab
   const wrongNoteQuestionSuperId = toNumber(params?.wrongNoteQuestionSuperId)
   const wrongNoteNoteId = toNumber(params?.wrongNoteNoteId)
   const wrongNoteReadOnly = params?.wrongNoteReadOnly === true
@@ -85,6 +88,7 @@ const ExamResultScreen = ({ route, navigation }: Props) => {
       examCode={examCode}
       studentExamSessionId={studentExamSessionId}
       examSessionId={examSessionId}
+      initialTab={initialTab}
       wrongNoteQuestionSuperId={wrongNoteQuestionSuperId}
       wrongNoteNoteId={wrongNoteNoteId}
       wrongNoteReadOnly={wrongNoteReadOnly}

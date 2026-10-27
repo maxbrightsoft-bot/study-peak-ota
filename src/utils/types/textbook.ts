@@ -83,6 +83,7 @@ export type TextbookResult = {
     type: SubjectType
     commonComment?: string | null
     specialComment?: string | null
+    subjectName?: string
 }
 
 export type StudentQuestionResult = Question & {

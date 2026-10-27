@@ -4,7 +4,7 @@ import { FontAwesome, FontAwesome5, Ionicons, MaterialCommunityIcons } from '@ex
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Platform, Pressable, Text, TouchableOpacity, View } from 'react-native'
 import { ScaledSheet } from 'react-native-size-matters'
-import { ExamStatusView } from '@/utils/enums'
+import { ExamStatusView, Role } from '@/utils/enums'
 import ExamMyAnswer from '@/containers/MyAnswer/views/ExamMyAnswer'
 import TextbookMyAnswer from '@/containers/MyAnswer/views/TextbookMyAnswer'
 import ExamQuestionAnalysis from '@/containers/QuestionAnalysis/views/ExamQuestionAnalysis'
@@ -29,6 +29,7 @@ import useQuestionTypesOverallChartContainer from '../hooks/useQuestionTypesOver
 import NoteDrawer from '@/containers/IncorrectAnswerNotes/components/NoteDrawer'
 import CompareSolution from '@/containers/CompareSolution'
 import SolutionOrderChart from '../components/SolutionOrderChart'
+import ExamComments from '../components/Comments'
 import SlideDrawerRoot from '@/components/ModalBase/SlideDrawerRoot'
 import { Menu, TouchableRipple } from 'react-native-paper'
 import { navigate } from '@/navigators/NavigationHelpers'
@@ -43,7 +44,6 @@ type Props = {
   examSessionId?: any
   onClose?: () => void
   chapterId?: number
-  /** Textbook-level result opened from history (aggregated for `date`) */
   textbookId?: number
   date?: string
   studentId?: number
@@ -61,13 +61,23 @@ type Props = {
   /** The host screen has no content of its own: show a centered spinner until the student result has loaded. */
   showPendingLoader?: boolean
   onWrongNoteConsumed?: () => void
+  initialTab?: ExamStatusView
   onViewQA?: (studentId: number, sessionId?: number, questionId?: number, isTextbook?: boolean) => void
 }
 
-const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed }: Props) => {
+const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, initialTab, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed }: Props) => {
   // Both chapter and textbook results share the same textbook UI branches
   const chapterId = chapterIdProp || textbookId
-  const isStudent = useAuthStore(state => state.user)?.roles?.includes('Student')
+  const user = useAuthStore(state => state.user)
+  const isStudent = user?.roles?.includes('Student')
+  // The comment badge is for students only, not for staff accounts that also hold the Student role
+  const isStudentOnly = Boolean(
+    user?.roles?.includes(Role.Student) &&
+    !user?.roles?.includes(Role.Teacher) &&
+    !user?.roles?.includes(Role.Admin) &&
+    !user?.roles?.includes(Role.AcademyAdmin) &&
+    !user?.roles?.includes(Role.AcademyAdminTeacher)
+  )
   const {
     t,
     contentRef,
@@ -96,9 +106,16 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     wrongNoteReviewerName,
     wrongNoteReviewedAt,
     onWrongNoteConsumed,
+    initialTab,
     isPrint: false,
     onClose
   })
+
+  const tabRows = useMemo(() => {
+    const tabs = examStatusViewOptions(t, chapterId)
+    const midIndex = Math.ceil(tabs.length / 2)
+    return [tabs.slice(0, midIndex), tabs.slice(midIndex)]
+  }, [t, chapterId])
 
   // const {
   //       isLoadingLatestSession,
@@ -551,6 +568,17 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
             onCreateNote={handleOpenNoteDialogCreateNote}
           />
         )
+      case ExamStatusView.Comments:
+        return (
+          <ExamComments
+            examSessionId={resultData?.examSessionId || examSessionId}
+            examCode={examCode || code}
+            title={chapterId ? textbookResult?.chapterName : resultData?.title}
+            textbookId={textbookId}
+            chapterId={chapterId}
+            questions={chapterId ? textbookResult?.studentQuestionResults : resultData?.questions}
+          />
+        )
       default:
         return
     }
@@ -566,10 +594,10 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         <ActivityIndicator size="large" color={palette.main[500]} />
       </View>
     )}
-    <SlideDrawerRoot visible={isScreenFocused && (!!resultData || !!textbookResult)} onClose={onClose} backgroundColor={palette.grey[100]}>
+    <SlideDrawerRoot visible={isScreenFocused && !isPending && (!!resultData || !!textbookResult || !!examSessionId || !!examCode || !!code)} onClose={onClose || (() => navigate(Routes.Auth.Home))} backgroundColor={palette.grey[100]}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={onClose}>
-          <Ionicons name="chevron-back-outline" size={24} color={palette.grey[300]} />
+        <TouchableOpacity style={styles.backButton} onPress={onClose || (() => navigate(Routes.Auth.Home))}>
+          <Ionicons name="chevron-back-outline" size={24} color={palette.grey[800]} />
         </TouchableOpacity>
         <View>
           <Text style={{ fontSize: 16, fontWeight: 600, color: '#222222' }}>{t('exam_results')}</Text>
@@ -814,28 +842,54 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         </View>
       </View>
       <View style={styles.container}>
-        <View style={styles.tabs}>
-          {examStatusViewOptions(t, chapterId).map(({ label, value }, index) => {
-            const active = value === examStatusView
-            return (
-              <Pressable
-                key={index}
-                onPress={() => handleChangeExamStatusView(value)}
-                style={[styles.tabButton, active && styles.tabButtonActive]}
-              >
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>{t(label)}</Text>
-              </Pressable>
-            )
-          })}
+        <View style={styles.tabsWrapper}>
+          {tabRows.map((rowTabs, rowIndex) => (
+            <View key={rowIndex} style={[styles.tabRow, rowIndex > 0 && styles.tabRowBorderTop]}>
+              {rowTabs.map(({ label, value }, index) => {
+                const active = value === examStatusView
+                const isCommentTab = value === ExamStatusView.Comments
+                return (
+                  <Pressable
+                    key={value ?? index}
+                    onPress={() => handleChangeExamStatusView(value)}
+                    style={[styles.tabButton, active && styles.tabButtonActive]}
+                  >
+                    <View style={styles.tabContent}>
+                      {isCommentTab && (
+                        <Ionicons
+                          name="chatbubble-ellipses"
+                          size={14}
+                          color={active ? '#fff' : palette.grey[600]}
+                        />
+                      )}
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.75}
+                        style={[styles.tabText, active && styles.tabTextActive]}
+                      >
+                        {t(label)}
+                      </Text>
+                      {isCommentTab && isStudentOnly && (
+                        <View style={styles.commentBadge} />
+                      )}
+                    </View>
+                  </Pressable>
+                )
+              })}
+            </View>
+          ))}
         </View>
-        {resultData && (
+        {(resultData || textbookResult) && (
           <View
             style={{ flexDirection: 'row', paddingHorizontal: 20, paddingVertical: 8, gap: 10, alignItems: 'center', backgroundColor: '#fff' }}
           >
-            <Text style={{ color: '#222222', fontSize: 12, fontWeight: '600' }}>{resultData?.subjectName}</Text>
+            <Text style={{ color: '#222222', fontSize: 12, fontWeight: '600' }}>
+              {resultData?.subjectName || textbookResult?.subjectName || ''}
+            </Text>
             <View style={{ height: 12, width: 2, backgroundColor: palette.grey[300] }} />
             <TextTooltip
-              text={resultData?.title || ''}
+              text={resultData?.title || textbookResult?.chapterName || ''}
               numberOfLines={1}
               textStyle={{ color: '#222222', fontSize: 12, fontWeight: '400' }}
               containerStyle={{ flex: 1 }}
@@ -858,7 +912,14 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
             <Text style={styles.wrongNoteLinkText}>{t('mywrongnote_open_hub')}</Text>
           </TouchableOpacity>
         )}
-        <View style={styles.contentContainer}>{renderBody()}</View>
+        <View
+          style={[
+            styles.contentContainer,
+            examStatusView === ExamStatusView.Comments && styles.commentsContentContainer
+          ]}
+        >
+          {renderBody()}
+        </View>
       </View>
       {!!textbookResult && (
         <View style={styles.bottomBar}>
@@ -1011,32 +1072,51 @@ const styles = ScaledSheet.create({
     paddingVertical: '16@ms',
     backgroundColor: '#fff'
   },
-  tabs: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: '12@ms',
+  tabsWrapper: {
     borderBottomWidth: '1@ms',
     borderTopWidth: '1@ms',
     borderColor: palette.grey[100],
     backgroundColor: '#fff'
   },
+  tabRow: {
+    flexDirection: 'row',
+    alignItems: 'center'
+  },
+  tabRowBorderTop: {
+    borderTopWidth: '1@ms',
+    borderColor: palette.grey[100],
+    backgroundColor: '#fff'
+  },
   tabButton: {
-    width: '30%',
+    flex: 1,
+    paddingHorizontal: '2@ms',
+    paddingVertical: '9@ms',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: '8@ms'
+    justifyContent: 'center'
   },
   tabButtonActive: {
     backgroundColor: palette.main[600]
   },
+  tabContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: '4@ms'
+  },
   tabText: {
-    fontSize: '14@ms',
+    fontSize: '12@ms',
     fontWeight: '500',
-    lineHeight: '22@ms',
+    lineHeight: '18@ms',
     color: palette.grey[400]
   },
   tabTextActive: {
     color: '#FFFF'
+  },
+  commentBadge: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#ef4444',
+    marginLeft: 2
   },
   backButton: {
     flexDirection: 'row',
@@ -1180,5 +1260,11 @@ const styles = ScaledSheet.create({
     fontSize: '13@ms',
     fontWeight: '600',
     color: '#222222'
+  },
+  commentsContentContainer: {
+    flex: 1,
+    padding: 0,
+    paddingBottom: 0,
+    backgroundColor: '#fff'
   }
 })
