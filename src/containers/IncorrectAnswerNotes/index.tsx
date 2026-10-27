@@ -1,3 +1,4 @@
+import React from 'react'
 import { Text, View } from 'react-native'
 import { ScaledSheet } from 'react-native-size-matters'
 import NewNoteButton from './components/NewNoteButton'
@@ -41,4 +42,4 @@ const styles = ScaledSheet.create({
   }
 })
 
-export default IncorrectAnswerNotes
+export default React.memo(IncorrectAnswerNotes)

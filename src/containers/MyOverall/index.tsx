@@ -1,5 +1,5 @@
-import React, { FC, useMemo, useRef, useState } from 'react'
-import { View, ScrollView, Text, TouchableOpacity } from 'react-native'
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react'
+import { ActivityIndicator, View, ScrollView, Text, TouchableOpacity } from 'react-native'
 import { OverallChartContainerProps } from './components/OverallChartContainer'
 import { CategoriesOverallChartContainerProps } from './components/CategoriesOverallChartContainer'
 import { OverallTimeChartContainerProps } from './components/OverallTimeChartContainer'
@@ -41,6 +41,24 @@ const MyOverall: FC<OverallTabProps> = React.memo(({
   const { t } = useTranslation()
   const scrollRef = useRef<ScrollView>(null)
   const [currentIndex, setCurrentIndex] = useState(0)
+  const [chartsReady, setChartsReady] = useState(false)
+  const [mountedSlides, setMountedSlides] = useState<Set<number>>(() => new Set([0]))
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setChartsReady(true)
+    }, 100)
+    return () => clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
+    setMountedSlides(prev => {
+      if (prev.has(currentIndex)) return prev
+      const next = new Set(prev)
+      next.add(currentIndex)
+      return next
+    })
+  }, [currentIndex])
 
   const handleNext = () => {
     if (currentIndex < slides.length - 1) {
@@ -389,11 +407,39 @@ const MyOverall: FC<OverallTabProps> = React.memo(({
                   paddingLeft: index === 0 ? 0 : -20,
                   marginRight: index === slides.length - 1 ? 0 : 20
                 }}>
-                  <ChartSlide
-                    title={item.title}
-                    isTimeChart={item.isTimeChart}
-                    payload={item.payload}
-                  />
+                  {chartsReady && mountedSlides.has(index) ? (
+                    <ChartSlide
+                      title={item.title}
+                      isTimeChart={item.isTimeChart}
+                      payload={item.payload}
+                    />
+                  ) : (
+                    <View
+                      style={{
+                        borderRadius: 14,
+                        backgroundColor: '#FFFFFF',
+                        marginBottom: 22,
+                        overflow: 'hidden'
+                      }}
+                    >
+                      <View
+                        style={{
+                          backgroundColor: palette.grey[50],
+                          borderBottomWidth: 1,
+                          borderColor: palette.grey[200],
+                          paddingVertical: 8,
+                          width: '100%'
+                        }}
+                      >
+                        <Text style={{ color: '#222222', fontSize: 14, fontWeight: '600', textAlign: 'center' }}>
+                          {item.title}
+                        </Text>
+                      </View>
+                      <View style={{ height: 350, justifyContent: 'center', alignItems: 'center' }}>
+                        <ActivityIndicator size="small" color={palette.main[600]} />
+                      </View>
+                    </View>
+                  )}
                 </View>
               </View>
             ))}

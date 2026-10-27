@@ -62,7 +62,7 @@ const StepItem = ({ values, errors, touched, setFieldValue, setFieldTouched }: P
                   keyboardType="phone-pad"
                   error={touched.phoneNumber && errors.phoneNumber && t('phone_number_is_required')}
                   onChangeText={(value: string) => {
-                    const cleaned = value.replace(/\D/g, "");
+                    const cleaned = (value || '').replace(/\D/g, "");
                     setIsCheckPhoneNumber(false)
                     setFieldValue("phoneNumber", cleaned);
                   }}
@@ -114,7 +114,7 @@ const StepItem = ({ values, errors, touched, setFieldValue, setFieldTouched }: P
                     t('parent_phone_number_is_required')
                   }
                   onChangeText={(value: string) => {
-                    const cleaned = value.replace(/\D/g, "");
+                    const cleaned = (value || '').replace(/\D/g, "");
                     setFieldValue("parentPhoneNumber", cleaned);
                   }}
                 />

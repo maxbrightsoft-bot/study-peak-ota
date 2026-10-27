@@ -323,6 +323,7 @@ const ChartItem = React.memo(({ payload, labels }: { payload: any, labels: any }
   const loadingTimeout = useRef<NodeJS.Timeout | null>(null)
 
   const html = useMemo(() => getChartHtml(labels.myOrder, labels.topOrder, labels.noData), [labels])
+  const source = useMemo(() => ({ html }), [html])
 
   useEffect(() => {
     pendingPayload.current = payload
@@ -358,7 +359,7 @@ const ChartItem = React.memo(({ payload, labels }: { payload: any, labels: any }
       <WebView
         ref={webRef}
         style={styles.webview}
-        source={{ html }}
+        source={source}
         scrollEnabled={false}
         originWhitelist={['*']}
         javaScriptEnabled
@@ -488,7 +489,7 @@ const SolutionOrderChart: React.FC<Props> = ({ data, loading = false }) => {
 }
 
 
-export default SolutionOrderChart
+export default React.memo(SolutionOrderChart)
 const styles = ScaledSheet.create({
   card: {
     backgroundColor: '#FFFFFF',

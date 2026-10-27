@@ -1,3 +1,4 @@
+import React from 'react'
 import TrickyProblem from '../components/TrickyProblem'
 import Vulnerable from '../components/Vulnerable'
 import ProtractedProblem from '../components/ProtractedProblem'
@@ -48,5 +49,5 @@ const QuestionAnalysis = ({ resultData, categoryResponses, longTimeSpend, isPrin
 
 const styles = ScaledSheet.create({})
 
-export default QuestionAnalysis
+export default React.memo(QuestionAnalysis)
 

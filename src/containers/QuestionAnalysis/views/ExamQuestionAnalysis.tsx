@@ -1,3 +1,4 @@
+import React from 'react'
 import { ProblemKey } from '@/utils/enums'
 import TrickyProblem from '../components/TrickyProblem'
 import Vulnerable from '../components/Vulnerable'
@@ -49,4 +50,4 @@ const QuestionAnalysis = ({ resultData, categoryResponses, longTimeSpend, isPrin
 
 const styles = ScaledSheet.create({})
 
-export default QuestionAnalysis
+export default React.memo(QuestionAnalysis)

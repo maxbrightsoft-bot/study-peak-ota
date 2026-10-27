@@ -73,27 +73,27 @@ const useCategoriesOverallChartContainer = ({
         return () => {
             cancelled = true
         }
-    }, [useBundle, useSubcategories, examCode, isGetDataResult, examResultData?.type, studentExamSessionId, examResultData?.examSessionId, JSON.stringify(overallData)])
+    }, [useBundle, useSubcategories, examCode, isGetDataResult, examResultData?.type, studentExamSessionId, examResultData?.examSessionId, chapterId])
 
     const myData = useMemo(() => {
         if (!overallData?.length) return [0, 0, 0, 0, 0, 0]
         return overallData.map(i => getPercentage(i.totalCorrectQuestions, i.totalQuestions))
-    }, [JSON.stringify(overallData)])
+    }, [overallData])
 
     const avgData = useMemo(() => {
         if (!overallData?.length) return [0, 0, 0, 0, 0, 0]
         return overallData.map(i => getPercentage(i.avgCorrectQuestions, i.totalQuestions))
-    }, [JSON.stringify(overallData)])
+    }, [overallData])
 
     const categories = useMemo(() => {
         if (!overallData?.length) return ["", "", "", "", "", ""]
         return overallData.map(i => i.categoryName)
-    }, [JSON.stringify(overallData)])
+    }, [overallData])
 
     const shortCategories = useMemo(() => {
         if (!overallData?.length) return ["", "", "", "", "", ""]
         return overallData.map(i => i.categoryName.slice(0, 4) + "...")
-    }, [JSON.stringify(overallData)])
+    }, [overallData])
 
     const xAxisLabels = useMemo(() => {
         return categories.map((label, index) => {
@@ -102,7 +102,7 @@ const useCategoriesOverallChartContainer = ({
             const middle = Math.floor(texts.length / 2)
             return [texts.slice(0, middle).join(" "), texts.slice(middle).join(" ")]
         })
-    }, [JSON.stringify(categories)])
+    }, [categories])
 
     const tooltipData = useMemo(() => {
         return categories.map((label, index) => {
@@ -111,7 +111,7 @@ const useCategoriesOverallChartContainer = ({
             const avgValue = `${(!data?.totalQuestions ? 0 : (data.avgCorrectQuestions * 100) / data.totalQuestions).toFixed(2)}%`
             return { label, myValue, avgValue }
         })
-    }, [JSON.stringify(overallData), JSON.stringify(categories)])
+    }, [overallData, categories])
 
     return useMemo(() => ({
         isLoading,

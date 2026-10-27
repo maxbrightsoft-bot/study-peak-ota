@@ -1,10 +1,10 @@
-
 export type UserResponse = {
   id: number
   phoneNumber: string
   email: string
   avatar: string
   fullName: string
+  nickname?: string
   classes: string[]
   parentPhoneNumber: string
   parentName: string
