@@ -4,7 +4,7 @@
     "slug": "touch-study-mobile",
     "jsEngine": "hermes",
     "newArchEnabled": false,
-    "version": "1.0.1",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/app-icon.png",
     "scheme": "com.max.britghtsoft.touchstudymobile",
@@ -41,7 +41,7 @@
     },
     "android": {
       "jsEngine": "hermes",
-      "versionCode": 2,
+      "versionCode": 43,
       "package": "com.max.britghtsoft.touchstudymobile",
       "intentFilters": [
         {
@@ -104,7 +104,9 @@
         "expo-build-properties",
         {
           "android": {
-            "enablePagesizeMigration": true
+            "enablePagesizeMigration": true,
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36
           }
         }
       ],
