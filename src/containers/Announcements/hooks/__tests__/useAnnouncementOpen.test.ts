@@ -9,6 +9,7 @@ import useAnnouncementOpen from '../useAnnouncementOpen'
 jest.mock('@/navigators/NavigationHelpers', () => ({ navigate: jest.fn() }))
 const mockGetNote = jest.fn()
 jest.mock('@/containers/Home/apiClients', () => ({ getNoteByIdApi: (id: number) => mockGetNote(id) }))
+jest.mock('@/utils/constants', () => ({ FEATURE_STUDYTIMER: true }))
 jest.mock('@/utils/constants', () => ({ FEATURE_MYWRONGNOTE: true }))
 
 const mockAuthState = { user: { id: 12, roles: ['Student'] } }
@@ -54,12 +55,12 @@ const setup = () => {
 beforeEach(() => jest.clearAllMocks())
 
 describe('useAnnouncementOpen', () => {
-  test('without the study-timer screen, an unread study-timer message is only marked read', () => {
+  test('an unread study-timer message is marked read, closes the bell and opens that message', () => {
     const { onClose, hook } = setup()
     act(() => hook().open(make(AnnouncementType.StudyTimerTeacherMessage, {})))
     expect(mockMarkRead).toHaveBeenCalledWith(31)
-    expect(onClose).not.toHaveBeenCalled()
-    expect(navigate).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalled()
+    expect(navigate).toHaveBeenCalledWith(Routes.Auth.StudyTimer, { messageId: 31 })
   })
 
   test('a read wrong-note item is not marked again and opens My Wrong Note on its exam and question', () => {

@@ -4,6 +4,7 @@ import { navigate } from '@/navigators/NavigationHelpers'
 import { Routes } from '@/navigators/RouteName'
 import useAnnouncementStore from '@/store/useAnnouncementStore'
 import useAuthStore from '@/store/useAuthStore'
+import { FEATURE_STUDYTIMER } from '@/utils/constants'
 import { FEATURE_MYWRONGNOTE } from '@/utils/constants'
 import { Role } from '@/utils/enums'
 import { Notification } from '@/containers/Notice/configs/types'
@@ -50,9 +51,10 @@ const useAnnouncementOpen = (onClose: () => void) => {
       if (!a.isRead) void useAnnouncementStore.getState().markRead(a.id)
       const target = announcementTarget(a, {
         isStudentUser,
+        // The wrong-note screen is not on this branch.
         myWrongNote: FEATURE_MYWRONGNOTE,
         // The study-timer screen is not on this branch.
-        studyTimer: false
+        studyTimer: FEATURE_STUDYTIMER
       })
       switch (target.kind) {
         case 'note': {
@@ -66,6 +68,10 @@ const useAnnouncementOpen = (onClose: () => void) => {
         case 'examResultList':
           onClose()
           navigate(Routes.Auth.ExamResultList)
+          return
+        case 'studyTimer':
+          onClose()
+          navigate(Routes.Auth.StudyTimer, target.params)
           return
         default:
           return
