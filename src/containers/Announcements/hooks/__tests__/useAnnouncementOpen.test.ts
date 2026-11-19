@@ -9,6 +9,7 @@ import useAnnouncementOpen from '../useAnnouncementOpen'
 jest.mock('@/navigators/NavigationHelpers', () => ({ navigate: jest.fn() }))
 const mockGetNote = jest.fn()
 jest.mock('@/containers/Home/apiClients', () => ({ getNoteByIdApi: (id: number) => mockGetNote(id) }))
+jest.mock('@/utils/constants', () => ({ FEATURE_MYWRONGNOTE: true }))
 
 const mockAuthState = { user: { id: 12, roles: ['Student'] } }
 jest.mock('@/store/useAuthStore', () => ({
@@ -61,7 +62,7 @@ describe('useAnnouncementOpen', () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
-  test('without My Wrong Note, a read wrong-note item is not marked again and opens the exam result list', () => {
+  test('a read wrong-note item is not marked again and opens My Wrong Note on its exam and question', () => {
     const { hook } = setup()
     act(() =>
       hook().open(
@@ -71,7 +72,10 @@ describe('useAnnouncementOpen', () => {
       )
     )
     expect(mockMarkRead).not.toHaveBeenCalled()
-    expect(navigate).toHaveBeenCalledWith(Routes.Auth.ExamResultList)
+    expect(navigate).toHaveBeenCalledWith(
+      Routes.Auth.MyWrongNote,
+      expect.objectContaining({ examSessionId: 2407, studentExamSessionId: 2585, questionSuperId: 77, deepLinkKey: expect.any(Number) })
+    )
   })
 
   test('a note item opens the note over the bell without closing it', async () => {
