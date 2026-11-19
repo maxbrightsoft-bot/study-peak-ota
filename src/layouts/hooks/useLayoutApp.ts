@@ -16,6 +16,8 @@ import { currentScreen, navigate } from '@/navigators/NavigationHelpers'
 import { MainRoutes, Routes } from '@/navigators/RouteName'
 import { apiJoinExam } from '@/containers/DoExam/apiClients'
 import { PusherChannel } from '@pusher/pusher-websocket-react-native'
+import useStudyTimerBadgeRefresh from '@/containers/StudyTimer/hooks/useStudyTimerBadgeRefresh'
+import useStudyTimerGoalNotice from '@/containers/StudyTimer/hooks/useStudyTimerGoalNotice'
 import useAnnouncementRealtime from '@/containers/Announcements/hooks/useAnnouncementRealtime'
 
 const useLayoutApp = () => {
@@ -42,6 +44,8 @@ const useLayoutApp = () => {
   const [openNoticeDialog, setOpenNoticeDialog] = useState<boolean>(false)
   const appState = useRef(AppState.currentState)
   const generalChannel = useRef<PusherChannel | undefined>(undefined);
+  useStudyTimerBadgeRefresh()
+  useStudyTimerGoalNotice()
   useAnnouncementRealtime()
 
   const handleOpenNoticeDialog = () => setOpenNoticeDialog(true)
