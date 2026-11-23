@@ -4,7 +4,7 @@ import useTimers from '../hooks/useTimer'
 import useAlarm from '../hooks/useAlarm'
 import TimerDropDown from './TimerDropDown'
 import AudioGuideModal from './AudioGuideModal'
-import { useFocusEffect } from '@react-navigation/native'
+import { useIsFocused } from '@react-navigation/native'
 import useAuthStore from '@/store/useAuthStore'
 import Setting from '@/containers/Setting/view'
 import SettingIcon from '@/assets/iconJSX/setting'
@@ -13,9 +13,12 @@ import { currentScreen } from '@/navigators/NavigationHelpers'
 import { Routes } from '@/navigators/RouteName'
 
 const HeaderAction = () => {
+  const isFocused = useIsFocused()
   const isOpenTimerDialog = useAuthStore(state => state.isOpenTimerDialog)
   const setIsOpenTimerDialog = useAuthStore(state => state.setIsOpenTimerDialog)
   const [openSettingDialog, setOpenSettingDialog] = useState<boolean>(false)
+
+  const isDialogOpen = isOpenTimerDialog && isFocused
 
   const handleTimerDialogToggle = () => {
     setIsOpenTimerDialog(!isOpenTimerDialog)
@@ -29,7 +32,7 @@ const HeaderAction = () => {
     studyTimerProps,
     timeUpdateDialogProps,
     isTimerRunning,
-  } = useTimers(isOpenTimerDialog, handleTimerDialogToggle)
+  } = useTimers(isDialogOpen, handleTimerDialogToggle)
 
   const {
     isAlarmRunning,
@@ -38,14 +41,14 @@ const HeaderAction = () => {
     audioGuideModalProps,
     handleToggleSpeaker,
     alarmClockProps,
-  } = useAlarm(isOpenTimerDialog, timers)
+  } = useAlarm(isDialogOpen, timers)
 
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
       <TimerDropDown
         speaker={speaker}
         disabledSpeaker={disabledSpeaker}
-        openTimerDialog={isOpenTimerDialog}
+        openTimerDialog={isDialogOpen}
         alarmClockProps={alarmClockProps}
         isAlarmRunning={isAlarmRunning}
         isTimerRunning={isTimerRunning}
@@ -57,8 +60,8 @@ const HeaderAction = () => {
       <TouchableOpacity onPress={() => handleOpenSettingDialog()}>
         <SettingIcon color={currentScreen() === Routes.Auth.Home ? "#FFF": palette.grey[300]} />
       </TouchableOpacity>
-      <AudioGuideModal {...audioGuideModalProps} />
-      <Setting open={openSettingDialog} onClose={handleCloseSettingDialog} />
+      {isFocused && <AudioGuideModal {...audioGuideModalProps} />}
+      <Setting open={openSettingDialog && isFocused} onClose={handleCloseSettingDialog} />
     </View>
   )
 }
