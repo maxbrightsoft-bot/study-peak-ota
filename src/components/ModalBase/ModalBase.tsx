@@ -37,11 +37,13 @@ function ModalBase(props: PropsModalClose) {
   useEffect(() => {
     if (!isVisible) return
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      // Modals on unfocused (kept-alive tab) screens must not swallow back presses.
+      if (navigation && !navigation.isFocused()) return false
       onClose()
       return true
     })
     return () => subscription.remove()
-  }, [isVisible])
+  }, [isVisible, onClose, navigation])
 
   if (!isVisible) return null
 

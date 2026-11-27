@@ -149,6 +149,7 @@ const Authorized = ({ route }: { route: any }) => {
     <>
       <LayoutApp headerProps={headerProps} key={languageKey}>
         <Tab.Navigator
+          backBehavior="fullHistory"
           screenOptions={({ route }) => ({
             header: () => <></>,
             tabBarStyle: hiddenTabBar.includes(route.name) ? { display: 'none', height: 0, position: 'absolute' } : undefined

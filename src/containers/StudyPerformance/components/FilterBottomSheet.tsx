@@ -365,7 +365,12 @@ export default function FilterBottomSheet({ isVisible, onClose, onApply, initial
         </TouchableOpacity>
       </View>
 
-      <Modal visible={showCustomDateModal} transparent animationType="fade">
+      <Modal
+        visible={showCustomDateModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowCustomDateModal(false)}
+      >
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center' }}>
           <View style={{ backgroundColor: 'white', padding: 20, borderRadius: 12, width: '90%' }}>
             <Text style={{ fontSize: 16, fontWeight: 'bold', marginBottom: 16, color: '#111827' }}>{t('filter_custom')}</Text>

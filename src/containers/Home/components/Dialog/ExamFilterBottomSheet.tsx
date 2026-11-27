@@ -343,7 +343,12 @@ const ExamFilterBottomSheet = ({
       </BottomSheet>
 
       {/* Custom Date Range Calendar Modal */}
-      <Modal visible={showCalendarModal} transparent animationType="fade">
+      <Modal
+        visible={showCalendarModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowCalendarModal(false)}
+      >
         <View style={styles.calendarModalOverlay}>
           <View style={styles.calendarModalBox}>
             <View style={styles.calendarHeaderRow}>

@@ -3,6 +3,7 @@ import com.zoontek.rnbootsplash.RNBootSplash
 
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.OnBackPressedCallback
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -12,6 +13,15 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 import expo.modules.ReactActivityDelegateWrapper
 
 class MainActivity : ReactActivity() {
+  // Forward OnBackPressedDispatcher events to RN JS BackHandler on Android 13–16 devices.
+  private val reactBackCallback = object : OnBackPressedCallback(true) {
+    override fun handleOnBackPressed() {
+      if (!reactActivityDelegate.onBackPressed()) {
+        invokeDefaultOnBackPressed()
+      }
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // Set the theme to AppTheme BEFORE onCreate to support
     // coloring the background, status bar, and navigation bar.
@@ -21,6 +31,7 @@ class MainActivity : ReactActivity() {
     RNBootSplash.init(this, R.style.BootTheme)
     // @generated end bootsplash-init
     super.onCreate(null)
+    onBackPressedDispatcher.addCallback(this, reactBackCallback)
   }
 
   /**
@@ -53,13 +64,23 @@ class MainActivity : ReactActivity() {
       if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
           if (!moveTaskToBack(false)) {
               // For non-root activities, use the default implementation to finish them.
-              super.invokeDefaultOnBackPressed()
+              reactBackCallback.isEnabled = false
+              try {
+                  super.invokeDefaultOnBackPressed()
+              } finally {
+                  reactBackCallback.isEnabled = true
+              }
           }
           return
       }
 
-      // Use the default back button implementation on Android S
+      // Use the default back button implementation on Android S+
       // because it's doing more than [Activity.moveTaskToBack] in fact.
-      super.invokeDefaultOnBackPressed()
+      reactBackCallback.isEnabled = false
+      try {
+          super.invokeDefaultOnBackPressed()
+      } finally {
+          reactBackCallback.isEnabled = true
+      }
   }
 }
