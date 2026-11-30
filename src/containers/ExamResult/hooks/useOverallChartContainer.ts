@@ -9,20 +9,46 @@ import { formatTimeSecond } from "@/utils/helpers"
 import useAuthStore from "@/store/useAuthStore"
 import { Language } from "@/utils/enums"
 
-const useOverallChartContainer = (
-    examCode: string,
-    studentExamSessionId: string,
-    code: string,
-    chapterId: number,
-    isGetDataResult: boolean = true
-) => {
+type Props = {
+    examCode: string
+    studentExamSessionId: string
+    code: string
+    chapterId: number
+    isGetDataResult?: boolean
+    useBundle?: boolean
+    preloaded?: OverallExamResultResponse | null
+}
+
+const useOverallChartContainer = ({
+    examCode,
+    studentExamSessionId,
+    code,
+    chapterId,
+    isGetDataResult = true,
+    useBundle = false,
+    preloaded
+}: Props) => {
     const { t } = useTranslation()
     const [isLoading, setLoading] = useState<boolean>(false)
     const [overallData, setOverallData] = useState<OverallExamResultResponse>()
     const language = useAuthStore(state => state.language)
     const isKorean = language?.code === Language.ko;
 
+    // Bundle mode: data comes from the results bundle, never fetch here
     useEffect(() => {
+        if (!useBundle || !isGetDataResult) return
+        setOverallData(preloaded ?? undefined)
+    }, [useBundle, isGetDataResult, preloaded])
+
+    // Fetch mode: the screen can stay mounted (tab route), so another exam or attempt drops the previous chart and refetches
+    useEffect(() => {
+        if (!useBundle) setOverallData(undefined)
+    }, [examCode, studentExamSessionId])
+
+    useEffect(() => {
+        if (useBundle) return
+        // A response for previous params (exam or attempt changed meanwhile) is dropped
+        let cancelled = false
         const fetchData = async () => {
             if (checkData(overallData) || !isGetDataResult) return
             setLoading(true)
@@ -31,7 +57,7 @@ const useOverallChartContainer = (
                 else {
                     const res = await getOverallResultsApi(examCode, +(studentExamSessionId || 0))
 
-                    setOverallData(res.data)
+                    if (!cancelled) setOverallData(res.data)
                 }
             } catch (error) {
                 console.log(error)
@@ -39,7 +65,10 @@ const useOverallChartContainer = (
             setLoading(false)
         }
         fetchData()
-    }, [examCode, code, studentExamSessionId, isGetDataResult, JSON.stringify(overallData)])
+        return () => {
+            cancelled = true
+        }
+    }, [useBundle, examCode, code, studentExamSessionId, isGetDataResult, JSON.stringify(overallData)])
 
     const myData = useMemo(() => {
         if (!overallData || !overallData.data[0]) return [0, 0, 0, 0, 0, 0]

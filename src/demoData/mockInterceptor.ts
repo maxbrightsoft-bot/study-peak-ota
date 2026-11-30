@@ -6,7 +6,7 @@ import { getDemoNotes, getDemoGroupedNotes, getDemoNoteFilterOptions, createDemo
 import { loginDemoMock, getInfoMock, getConsentStatusMock, agreeConsentMock, removeAccountMock, getAcademiesMock, getCoursesMock, getTimeMock } from './containers/Login/authApi';
 import { getListExamMock, getExamInfoMock, joinExamMock, getLessonsMock, getListNotificationMock, getNotificationByIdMock, getInfoAcademyMock, getSchedulesMock, createScheduleMock, updateScheduleMock, deleteScheduleMock, updateScheduleStatusMock, getScheduleCountMock, getTextbookListMock, getTextbookByIdMock, getListSocialLinkMock } from './containers/Home/homeApi';
 import { getQuestionExamMock, answerQuestionExamMock, finishExamMock, pauseAndResumeExamMock, restartExamMock, createConversationMock, getConversationMessagesMock } from './containers/DoExam/examApi';
-import { getExamResultMock, getExamResultPercentagesMock, getResultsLongTimeSpendMock, getResultsEffectSizeMock, getResultsTimeOrderQuestionMock, getResultsCategoriesMock, getOverallResultsMock, getOverallQuestionTypesResultsMock, getOverallCategoriesResultsMock, getQuestionTimeCategoriesResultsMock, getChapterResultsMock } from './containers/ExamResult/examResultApi';
+import { getExamResultMock, getExamResultPercentagesMock, getResultsLongTimeSpendMock, getResultsEffectSizeMock, getResultsTimeOrderQuestionMock, getResultsCategoriesMock, getOverallResultsMock, getOverallQuestionTypesResultsMock, getOverallCategoriesResultsMock, getQuestionTimeCategoriesResultsMock, getChapterResultsMock, getExamResultBundleMock } from './containers/ExamResult/examResultApi';
 import { getListExamMock as getExamResultListMock, getLiveHistoryGroupsMock, getLiveHistoryDetailsMock, uploadImageFileMock } from './containers/ExamResultList/examResultListApi';
 import { getStudyPerformanceDataMock, getSubjectDataMock, getRankingDataMock, getSubjectListMock as getStudySubjectListMock, getQuestionDataMock, getQuestionSubjectDataMock, getQuestionRankingDataMock, getQuestionOverallDataMock, getPerformanceSummaryMock, getPerformanceAnalysisMock, getPerformanceWeaknessMock } from './containers/StudyPerformance/studyPerformanceApi';
 import { studyTextbookMock, answerQuestionTextbookMock, getQuestionsTextbookMock, getPreparedTextbookMock, pauseOrFinishedTextbookMock, pauseAndResumeTextbookMock, restartTextbookMock } from './containers/Textbooks/textbookApi';
@@ -468,6 +468,10 @@ const routeToMock = async (config: any, lang: string = 'ko'): Promise<any> => {
     }
 
     // --- Exam Results (Charts) - Match cả examSession và textbooksession ---
+    if (url.match(/\/api\/examSession\/(.+)\/results\/bundle/i) && method === 'get') {
+        const code = extractCode(/\/api\/examSession\/(.+)\/results\/bundle/i);
+        return await getExamResultBundleMock(code);
+    }
     if (url.includes('/results/percentages')) {
         const code = extractCode(/\/api\/(?:exam[Ss]ession|textbook[Ss]ession)\/(.+)\/results\/percentages/);
         return await getExamResultPercentagesMock(code);

@@ -6,21 +6,53 @@ import { checkData, getPercentage } from "../configs/helpers"
 import useAuthStore from "@/store/useAuthStore"
 import { Language } from "@/utils/enums"
 
-const useCategoriesOverallChartContainer = (
-    examResultData: ExamResult | undefined,
-    examCode: string,
-    studentExamSessionId: string,
-    chapterId: number,
-    useSubcategories: boolean = false,
-    isGetDataResult: boolean = true
-) => {
+type Props = {
+    examResultData: ExamResult | undefined
+    examCode: string
+    studentExamSessionId: string
+    chapterId: number
+    useSubcategories?: boolean
+    isGetDataResult?: boolean
+    useBundle?: boolean
+    preloaded?: OverallCategoryData[] | null
+}
+
+const useCategoriesOverallChartContainer = ({
+    examResultData,
+    examCode,
+    studentExamSessionId,
+    chapterId,
+    useSubcategories = false,
+    isGetDataResult = true,
+    useBundle = false,
+    preloaded
+}: Props) => {
     const [isLoading, setLoading] = useState<boolean>(false)
     const [overallData, setOverallData] = useState<OverallCategoryData[]>([])
     const { t } = useTranslation()
     const language = useAuthStore(state => state.language)
     const isKorean = language?.code === Language.ko;
 
+    // Bundle mode: data comes from the results bundle, never fetch here.
+    // Same gating as the fetch flow: subcategories only once the exam result is known.
     useEffect(() => {
+        if (!useBundle || !isGetDataResult) return
+        if (useSubcategories && !examResultData) {
+            setOverallData([])
+            return
+        }
+        setOverallData(preloaded?.slice(0, 6) ?? [])
+    }, [useBundle, isGetDataResult, preloaded, useSubcategories, !!examResultData])
+
+    // Fetch mode: the screen can stay mounted (tab route), so another exam or attempt drops the previous chart and refetches
+    useEffect(() => {
+        if (!useBundle) setOverallData([])
+    }, [examCode, studentExamSessionId])
+
+    useEffect(() => {
+        if (useBundle) return
+        // A response for previous params (exam or attempt changed meanwhile) is dropped
+        let cancelled = false
         const fetchData = async () => {
             if (
                 (useSubcategories && !examResultData) ||
@@ -31,14 +63,17 @@ const useCategoriesOverallChartContainer = (
             try {
                 if (chapterId) return
                 const res = await getOverallCategoriesResultsApi(examCode, +(studentExamSessionId || 0), useSubcategories)
-                setOverallData(res.data?.data?.slice(0, 6) ?? [])
+                if (!cancelled) setOverallData(res.data?.data?.slice(0, 6) ?? [])
             } catch (error) {
                 console.log(error)
             }
             setLoading(false)
         }
         fetchData()
-    }, [useSubcategories, examCode, isGetDataResult, examResultData?.type, studentExamSessionId, examResultData?.examSessionId, JSON.stringify(overallData)])
+        return () => {
+            cancelled = true
+        }
+    }, [useBundle, useSubcategories, examCode, isGetDataResult, examResultData?.type, studentExamSessionId, examResultData?.examSessionId, JSON.stringify(overallData)])
 
     const myData = useMemo(() => {
         if (!overallData?.length) return [0, 0, 0, 0, 0, 0]

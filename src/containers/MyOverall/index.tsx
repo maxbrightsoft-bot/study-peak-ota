@@ -8,7 +8,7 @@ import { ExamResult } from '@/utils/types'
 import { useTranslation } from 'react-i18next'
 import { palette, TYPO } from '@/theme'
 import { ScaledSheet } from 'react-native-size-matters'
-import { formatNumber, utcToLocalTime } from '@/utils/helpers'
+import { formatNumber, isValidTime, timeSpanToMinutes, utcToLocalTime } from '@/utils/helpers'
 import ChartSlide from './components/ChartSlide'
 import { useWindowDimensions } from 'react-native'
 import { MaterialIcons } from '@expo/vector-icons'
@@ -179,8 +179,14 @@ const MyOverall: FC<OverallTabProps> = React.memo(({
     isPrint
   ])
   const examTime = useMemo(() => {
-    return `${utcToLocalTime(resultData?.startTime, 'HH:mm')} ~ ${utcToLocalTime(resultData?.finishTime, 'HH:mm')}`
-  }, [resultData?.startTime, resultData?.finishTime])
+    const start = isValidTime(resultData?.studentStartTime)
+      ? resultData?.studentStartTime
+      : resultData?.startTime
+    const finish = isValidTime(resultData?.studentFinishTime)
+      ? resultData?.studentFinishTime
+      : resultData?.finishTime
+    return `${utcToLocalTime(start, 'HH:mm')} ~ ${utcToLocalTime(finish, 'HH:mm')}`
+  }, [resultData?.startTime, resultData?.studentStartTime, resultData?.finishTime, resultData?.studentFinishTime])
 
 
   return (
@@ -292,6 +298,14 @@ const MyOverall: FC<OverallTabProps> = React.memo(({
 
             <View style={{ gap: 8 }}>
               <View style={styles.columnItem}>
+                <Text style={styles.overviewLabel}>{t('duration')}</Text>
+                <Text style={styles.overviewValue}>
+                  {t('mins_mins', {
+                    mins: timeSpanToMinutes(resultData?.duration).toString().padStart(2, '0')
+                  })}
+                </Text>
+              </View>
+              <View style={styles.columnItem}>
                 <Text style={styles.overviewLabel}>{t('percentage')}</Text>
                 <Text style={styles.overviewValue}>
                   {(resultData?.totalCorrectRate || 0).toFixed(2)}%
@@ -321,7 +335,14 @@ const MyOverall: FC<OverallTabProps> = React.memo(({
               </View>
               <View style={styles.columnItem}>
                 <Text style={styles.overviewLabel}>{t('exam_date')}</Text>
-                <Text style={styles.overviewValue}>{utcToLocalTime(resultData?.startTime, t('date_format'))}</Text>
+                <Text style={styles.overviewValue}>
+                  {utcToLocalTime(
+                    isValidTime(resultData?.studentStartTime)
+                      ? resultData?.studentStartTime
+                      : resultData?.startTime,
+                    t('date_format')
+                  )}
+                </Text>
               </View>
               <View style={styles.columnItem}>
                 <Text style={styles.overviewLabel}>{t('exam_time')}</Text>

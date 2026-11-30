@@ -8,13 +8,25 @@ import { getOverallQuestionTypesResultsApi } from "../apiClients"
 import useAuthStore from "@/store/useAuthStore"
 import { Language } from "@/utils/enums"
 
-const useQuestionTypesOverallChartContainer = (
-    examResultData: ExamResult | undefined,
-    examCode: string,
-    studentExamSessionId: string,
-    chapterId: number,
-    isGetDataResult: boolean = true
-) => {
+type Props = {
+    examResultData: ExamResult | undefined
+    examCode: string
+    studentExamSessionId: string
+    chapterId: number
+    isGetDataResult?: boolean
+    useBundle?: boolean
+    preloaded?: OverallQuestionTypeData[] | null
+}
+
+const useQuestionTypesOverallChartContainer = ({
+    examResultData,
+    examCode,
+    studentExamSessionId,
+    chapterId,
+    isGetDataResult = true,
+    useBundle = false,
+    preloaded
+}: Props) => {
     const [isLoading, setLoading] = useState<boolean>(false)
     const [overallData, setOverallData] = useState<OverallQuestionTypeData[]>([])
     const { t } = useTranslation()
@@ -22,10 +34,25 @@ const useQuestionTypesOverallChartContainer = (
     const isKorean = language?.code === Language.ko;
 
     useEffect(() => {
-        if (examCode && studentExamSessionId) setOverallData([])
+        // Fetch mode: the screen can stay mounted (tab route), so another exam drops the previous chart and refetches
+        if (!useBundle || (examCode && studentExamSessionId)) setOverallData([])
     }, [examCode, studentExamSessionId])
 
+    // Bundle mode: data comes from the results bundle, never fetch here.
+    // Same gating as the fetch flow: Math exams only.
     useEffect(() => {
+        if (!useBundle || !isGetDataResult) return
+        if (!examResultData || examResultData.type !== SubjectType.Math) {
+            setOverallData([])
+            return
+        }
+        setOverallData(preloaded?.slice(0, 6) ?? [])
+    }, [useBundle, isGetDataResult, preloaded, examResultData?.type, examResultData?.examSessionId])
+
+    useEffect(() => {
+        if (useBundle) return
+        // A response for previous params (exam or attempt changed meanwhile) is dropped
+        let cancelled = false
         const fetchData = async () => {
             if (!examResultData || examResultData.type !== SubjectType.Math || checkData(overallData) || !isGetDataResult)
                 return
@@ -33,14 +60,17 @@ const useQuestionTypesOverallChartContainer = (
             try {
                 if (chapterId) return
                 const res = await getOverallQuestionTypesResultsApi(examCode, +(studentExamSessionId || 0))
-                setOverallData(res.data?.data?.slice(0, 6) ?? [])
+                if (!cancelled) setOverallData(res.data?.data?.slice(0, 6) ?? [])
             } catch (error) {
                 console.log(error)
             }
             setLoading(false)
         }
         fetchData()
-    }, [examCode, isGetDataResult, examResultData?.type, examResultData?.examSessionId, studentExamSessionId])
+        return () => {
+            cancelled = true
+        }
+    }, [useBundle, examCode, isGetDataResult, examResultData?.type, examResultData?.examSessionId, studentExamSessionId, overallData.length === 0])
 
     const myData = useMemo(() => {
         if (!overallData?.length) return [0, 0, 0, 0, 0, 0]

@@ -1,5 +1,5 @@
 import useAuthStore from "@/store/useAuthStore"
-import { getErrorMessage, toast, utcToLocalTime } from "@/utils/helpers"
+import { getErrorMessage, isValidTime, toast, utcToLocalTime } from "@/utils/helpers"
 import { CategoryResponse, EffectSize, ExamResult, LongTimeSpendQuestion, NoteResponse, Question, QuestionData, TextbookResult, TimelyOrderQuestion } from "@/utils/types"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ExamStatus, ProblemKey } from "@/utils/enums"
@@ -8,7 +8,7 @@ import RNFS from 'react-native-fs';
 import { useTranslation } from "react-i18next"
 import useExamResultNote from "./useExamResultNote"
 import useCreateQuestionDialog from "./useQADialog"
-import { getChapterResultsApi, getChapterResultsCategoriesApi, getChapterResultsEffectSizeApi, getChapterResultsLongTimeSpendApi, getChapterResultsTimeOrderQuestionApi, getLatestSessionApi, getResults, getResultsCategories, getResultsEffectSize, getResultsLongTimeSpend, getResultsTimeOrderQuestion, getTextbookResultsApi, getTextbookResultsCategoriesApi, getTextbookResultsEffectSizeApi, getTextbookResultsLongTimeSpendApi, getTextbookResultsTimeOrderQuestionApi } from "../apiClients"
+import { getChapterResultsApi, getChapterResultsCategoriesApi, getChapterResultsEffectSizeApi, getChapterResultsLongTimeSpendApi, getChapterResultsTimeOrderQuestionApi, getLatestSessionApi, getResults, getResultsBundle, getResultsCategories, getResultsEffectSize, getResultsLongTimeSpend, getResultsTimeOrderQuestion, getTextbookResultsApi, getTextbookResultsCategoriesApi, getTextbookResultsEffectSizeApi, getTextbookResultsLongTimeSpendApi, getTextbookResultsTimeOrderQuestionApi } from "../apiClients"
 import { Platform, View } from "react-native"
 import RNHTMLtoPDF from 'react-native-html-to-pdf';
 import { useFocusEffect } from "@react-navigation/native"
@@ -18,6 +18,27 @@ import { Routes } from "@/navigators/RouteName"
 import { examStatusViewOptions } from "../configs/constants"
 import _ from "lodash"
 import { ExamResultRequest, ExamResultRequestArgs, isLatestResponse, isRequestPending, resultRequestKey } from "../configs/requestGuard"
+import { ExamResultBundlePart, ExamResultBundleResponse } from "../configs/types"
+
+// Parts refetched on refocus once the overall parts are loaded for the same attempt
+const REFOCUS_PARTS: ExamResultBundlePart[] = ['result', 'longTimeSpend', 'effectSize', 'timelyOrderQuestion', 'categories']
+// Overall chart parts, refetched when a refocus shows another attempt (retake without studentExamSessionId)
+const OVERALL_PARTS: ExamResultBundlePart[] = ['overall', 'overallQuestionTypes', 'overallCategories', 'overallSubcategories', 'questionTimes']
+
+// The backend has no results bundle endpoint: use the per-part endpoints for the rest of the app session
+let isBundleUnsupported = false
+
+// A backend without the bundle answers 403: `{code}/results/bundle` falls into the teacher-only route
+// `{id}/results/{studentId}` (authorization runs before binding). 404 covers a backend without that route too.
+// The app is student-only, so a backend that has the bundle never returns 403 for it.
+const isBundleMissingError = (error: unknown) => {
+  const status = (error as { response?: { status?: number } })?.response?.status
+  return status === 403 || status === 404
+}
+
+// Identifies the attempt a result belongs to, to notice a retake on refocus
+const getAttemptKey = (result?: ExamResult | null) =>
+  result ? `${result.id}-${result.studentStartTime}` : undefined
 
 type Props = {
   chapterId?: number
@@ -54,6 +75,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
   const [categoryResponses, setCategoryResponses] = useState<
     CategoryResponse[]
   >([]);
+  const [overallBundle, setOverallBundle] = useState<ExamResultBundleResponse>();
   const [openProblem, setOpenProblem] = useState<ProblemKey>();
   const [textbookResult, setTextbookResult] =
     useState<TextbookResult>()
@@ -63,6 +85,10 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [isOpenConfirmRestartExamDialog, setIsOpenConfirmRestartExamDialog] = useState(false)
   const [openActionMenu, setOpenActionMenu] = useState(false)
+  // Bundle bookkeeping
+  const overallLoadedKeyRef = useRef<string | undefined>(undefined)
+  const overallAttemptRef = useRef<string | undefined>(undefined)
+  const [useBundle, setUseBundle] = useState(!isBundleUnsupported)
 
   const isLatestSessionUnfinished = useMemo(() => {
     const data = latestSession || resultData
@@ -105,6 +131,9 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
     setResultData(undefined)
     setLatestSession(undefined)
     setErrorMessage(undefined)
+    setOverallBundle(undefined)
+    overallLoadedKeyRef.current = undefined
+    overallAttemptRef.current = undefined
   }
 
   const startRequest = (args: ExamResultRequestArgs): ExamResultRequest => {
@@ -153,6 +182,9 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
     setEffectSize([]);
     setTimelyOrderQuestions([]);
     setCategoryResponses([])
+    setOverallBundle(undefined)
+    overallLoadedKeyRef.current = undefined
+    overallAttemptRef.current = undefined
   }
 
   const getDataTextbookResult = async (args: ExamResultRequestArgs) => {
@@ -192,33 +224,69 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
     }
   }
 
+  // Per-part endpoints, for a backend without the results bundle
+  const getLegacyStudentData = async (examCode: string, studentExamSessionId: string) => {
+    const result = await Promise.all([
+      getResults(examCode, { studentExamSessionId }),
+      getResultsLongTimeSpend(examCode, { studentExamSessionId }),
+      getResultsEffectSize(examCode, { studentExamSessionId }),
+      getResultsTimeOrderQuestion(examCode, { studentExamSessionId }),
+      getResultsCategories(examCode, { studentExamSessionId })
+    ])
+    return {
+      result: result[0].data?.data as ExamResult | undefined,
+      longTimeSpend: result[1].data?.data as LongTimeSpendQuestion[] | undefined,
+      effectSize: result[2].data?.data as EffectSize[] | undefined,
+      timelyOrderQuestion: result[3].data?.data as TimelyOrderQuestion[] | undefined,
+      categories: result[4].data?.data as CategoryResponse[] | undefined
+    }
+  }
+
   const getStudentData = async (args: ExamResultRequestArgs) => {
     const { examCode, studentExamSessionId } = args
     if (!examCode) return
     const request = startRequest(args)
+    const key = `${examCode}|${studentExamSessionId ?? ''}`
+    const isRefocus = overallLoadedKeyRef.current === key
     try {
-      const result = await Promise.all(
-        [
-          getResults(examCode, { studentExamSessionId }),
-          getResultsLongTimeSpend(examCode, { studentExamSessionId }),
-          getResultsEffectSize(examCode, { studentExamSessionId }),
-          getResultsTimeOrderQuestion(examCode, { studentExamSessionId }),
-          getResultsCategories(examCode, { studentExamSessionId }),
-          getLatestSessionApi(examCode).catch((e) => {
-            return null
-          })
-        ])
+      const latestPromise = getLatestSessionApi(examCode).catch(() => null)
+      let bundle: ExamResultBundleResponse | undefined
+      let isLegacy = isBundleUnsupported
+      if (!isLegacy) {
+        try {
+          bundle = (await getResultsBundle(examCode, { studentExamSessionId, parts: isRefocus ? REFOCUS_PARTS : undefined })).data?.data
+        } catch (error) {
+          if (!isBundleMissingError(error)) throw error
+          isBundleUnsupported = true
+          isLegacy = true
+        }
+      }
+      const data = isLegacy ? await getLegacyStudentData(examCode, studentExamSessionId) : bundle
+      const latestRes = (await latestPromise)?.data
 
       if (!isCurrentResponse(request)) return
-      setResultData(result[0].data?.data);
-      setLongTimeSpend(result[1].data?.data);
-      setEffectSize(result[2].data?.data);
-      setTimelyOrderQuestions(result[3].data?.data);
-      setCategoryResponses(result[4].data?.data || [])
-      
-      const latestRes = result[5]?.data
+
+      // Without the bundle the overall chart hooks fetch their own data
+      if (isLegacy) setUseBundle(false)
+      setResultData(data?.result ?? undefined);
+      setLongTimeSpend(data?.longTimeSpend ?? []);
+      setEffectSize(data?.effectSize ?? undefined);
+      setTimelyOrderQuestions(data?.timelyOrderQuestion ?? []);
+      setCategoryResponses(data?.categories || [])
       const sessionData = latestRes?.data !== undefined ? latestRes.data : latestRes
       setLatestSession(sessionData)
+
+      if (bundle && !isRefocus) {
+        setOverallBundle(bundle)
+        overallLoadedKeyRef.current = key
+        overallAttemptRef.current = getAttemptKey(bundle.result)
+      } else if (bundle && getAttemptKey(bundle.result) !== overallAttemptRef.current) {
+        // Refocus shows another attempt under the same key (retake): the overall charts are the previous attempt's
+        const overall: ExamResultBundleResponse | undefined = (await getResultsBundle(examCode, { studentExamSessionId, parts: OVERALL_PARTS })).data?.data
+        if (!isCurrentResponse(request)) return
+        setOverallBundle(overall)
+        overallAttemptRef.current = getAttemptKey(bundle.result)
+      }
     } catch (error) {
       if (!isCurrentResponse(request)) return
       const message = getErrorMessage(t, error)
@@ -370,8 +438,14 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
   const fileName = chapterId ? fileTextbookName : fileExamName
 
   const examTime = useMemo(() => {
-    const start = chapterId ? textbookResult?.startTime : resultData?.startTime
-    let finish = resultData?.finishTime;
+    const start = chapterId
+      ? textbookResult?.startTime
+      : isValidTime(resultData?.studentStartTime)
+        ? resultData?.studentStartTime
+        : resultData?.startTime
+    let finish = isValidTime(resultData?.studentFinishTime)
+      ? resultData?.studentFinishTime
+      : resultData?.finishTime;
     if (chapterId) {
       if (textbookResult?.startTime && textbookResult?.totalTime) {
          const startDate = new Date(textbookResult.startTime);
@@ -382,7 +456,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
       }
     }
     return `${utcToLocalTime(start, "HH:mm")} ~ ${utcToLocalTime(finish, "HH:mm")}`
-  }, [resultData?.startTime, resultData?.finishTime, textbookResult?.startTime, textbookResult?.totalTime, chapterId])
+  }, [resultData?.startTime, resultData?.studentStartTime, resultData?.finishTime, resultData?.studentFinishTime, textbookResult?.startTime, textbookResult?.totalTime, chapterId])
 
   const handlePrint = async () => {
     if (!contentRef.current) return;
@@ -468,6 +542,8 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
       timelyOrderQuestions,
       openProblem,
       categoryResponses,
+      overallBundle,
+      useBundle: !chapterId && useBundle,
       examCode,
       errorMessage,
       selectedQuestion,

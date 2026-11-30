@@ -123,6 +123,7 @@ export type ExamResult = {
     totalScore: number
     startTime: string
     studentStartTime: string
+    studentFinishTime?: string
     status: number
     isLate?: boolean
     lateStatus?: ExamStatus
