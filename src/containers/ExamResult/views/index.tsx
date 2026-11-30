@@ -1,4 +1,4 @@
-import { palette, TYPO } from '@/theme'
+﻿import { palette, TYPO } from '@/theme'
 import { Action, NoteResponse, Question, RestartTextbookRequest } from '@/utils/types'
 import { FontAwesome, FontAwesome5, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
 import { useEffect, useMemo, useState } from 'react'
@@ -31,7 +31,7 @@ import CompareSolution from '@/containers/CompareSolution'
 import SolutionOrderChart from '../components/SolutionOrderChart'
 import SlideDrawerRoot from '@/components/ModalBase/SlideDrawerRoot'
 import { Menu, TouchableRipple } from 'react-native-paper'
-import { navigate } from '@/navigators/NavigationHelpers'
+import { currentScreen, navigate } from '@/navigators/NavigationHelpers'
 import { Routes } from '@/navigators/RouteName'
 import useAuthStore from '@/store/useAuthStore'
 import { FEATURE_MYWRONGNOTE } from '@/utils/constants'
@@ -292,7 +292,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         })
       } catch {}
 
-      // Tìm firstQuestion chuẩn xác nhất từ allBookQuestions của giáo trình (theo đúng thứ tự hiển thị của DoTextbook)
+      // T챙m firstQuestion chu梳쯰 x찼c nh梳쩿 t沼?allBookQuestions c沼쬪 gi찼o tr챙nh (theo 휃첬ng th沼?t沼?hi沼긪 th沼?c沼쬪 DoTextbook)
       const resultQuestionIds = new Set(questions.map((q: any) => q.questionId || q.id))
       const bookFirstQuestion = allBookQuestions.find(
         (q: any) => resultQuestionIds.has(q.id) || resultQuestionIds.has(q.questionId)
@@ -317,7 +317,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         firstQuestion = sortedQuestions[0]
       }
 
-      // 1. Duyệt qua TẤT CẢ questions có trong result này để lấy chính xác dải trang [minPage, maxPage]
+      // 1. Duy沼뇍 qua T梳짽 C梳?questions c처 trong result n횪y 휃沼?l梳쪅 ch챠nh x찼c d梳즜 trang [minPage, maxPage]
       questions.forEach((q: any) => {
         const pageInfo = questionToPageMap.get(q.id) || groupPageMap.get(q.questionGroupId)
         const pFrom = q.pageNumber || q.pageFrom || q.page || pageInfo?.pageFrom
@@ -333,7 +333,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         }
       })
 
-      // 2. Kết hợp với questionGroups từ textbookResult
+      // 2. K梳퓍 h沼즤 v沼쌻 questionGroups t沼?textbookResult
       textbookResult?.questionGroups?.forEach((g: any) => {
         const pFrom = g.pageFrom || g.chapterPageFrom || g.parentChapterPageFrom
         const pTo = g.pageTo || g.chapterPageTo || g.parentChapterPageTo || pFrom
@@ -343,7 +343,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         }
       })
 
-      // 3. Kết hợp với chapter đang xem trong textbookDetail (và subChapters)
+      // 3. K梳퓍 h沼즤 v沼쌻 chapter 휃ang xem trong textbookDetail (v횪 subChapters)
       const targetChapterId = chapterId || textbookResult?.id
       const findChapterRecursive = (chapters: any[] = []): any => {
         for (const c of chapters) {
@@ -435,42 +435,52 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     setSelectedNoteView(undefined)
   }
 
-  const overallChartContainer = useOverallChartContainer(
-    examCode ?? '',
-    studentExamSessionId,
-    code ?? '',
-    chapterId ?? 0
-  )
+  const { useBundle, overallBundle } = examResultData
 
-  const categoriesOverallChartContainer = useCategoriesOverallChartContainer(
-    examResultData.resultData,
-    examCode || code || '',
+  const overallChartContainer = useOverallChartContainer({
+    examCode: examCode ?? '',
     studentExamSessionId,
-    chapterId ?? 0,
-    false
-  )
+    code: code ?? '',
+    chapterId: chapterId ?? 0,
+    useBundle,
+    preloaded: overallBundle?.overall
+  })
 
-  const subcategoriesOverallChartContainer = useCategoriesOverallChartContainer(
-    examResultData.resultData,
-    examCode || code || '',
+  const categoriesOverallChartContainer = useCategoriesOverallChartContainer({
+    examResultData: examResultData.resultData,
+    examCode: examCode || code || '',
     studentExamSessionId,
-    chapterId ?? 0,
-    true
-  )
+    chapterId: chapterId ?? 0,
+    useBundle,
+    preloaded: overallBundle?.overallCategories
+  })
 
-  const questionTypesOverallChartContainer = useQuestionTypesOverallChartContainer(
-    examResultData.resultData,
-    examCode || code || '',
+  const subcategoriesOverallChartContainer = useCategoriesOverallChartContainer({
+    examResultData: examResultData.resultData,
+    examCode: examCode || code || '',
     studentExamSessionId,
-    chapterId ?? 0,
-    true
-  )
+    chapterId: chapterId ?? 0,
+    useSubcategories: true,
+    useBundle,
+    preloaded: overallBundle?.overallSubcategories
+  })
 
-  const overallTimeChartContainer = useOverallTimeChartContainer(
-    examCode || code || '',
+  const questionTypesOverallChartContainer = useQuestionTypesOverallChartContainer({
+    examResultData: examResultData.resultData,
+    examCode: examCode || code || '',
     studentExamSessionId,
-    chapterId ?? 0
-  )
+    chapterId: chapterId ?? 0,
+    useBundle,
+    preloaded: overallBundle?.overallQuestionTypes
+  })
+
+  const overallTimeChartContainer = useOverallTimeChartContainer({
+    examCode: examCode || code || '',
+    studentExamSessionId,
+    chapterId: chapterId ?? 0,
+    useBundle,
+    preloaded: overallBundle?.questionTimes
+  })
 
   const noteItemActions: Action<NoteResponse>[] = isParentMode
     ? []

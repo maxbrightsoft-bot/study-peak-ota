@@ -1,5 +1,5 @@
 import { OrderBy } from "@/utils/enums";
-import { ExamSession } from "@/utils/types";
+import { CategoryResponse, EffectSize, ExamResult, ExamSession, LongTimeSpendQuestion, OverallCategoryData, OverallExamResultResponse, QuestionTimeCategoryData, TimelyOrderQuestion } from "@/utils/types";
 
 export type Category = {
   id: number;
@@ -29,6 +29,32 @@ export type OverallQuestionTypeData = {
 export type ExamResultRequest = {
     studentExamSessionId?: any
     useSubcategories?: boolean
+}
+
+export type ExamResultBundlePart =
+    | 'result'
+    | 'longTimeSpend'
+    | 'effectSize'
+    | 'timelyOrderQuestion'
+    | 'categories'
+    | 'overall'
+    | 'overallQuestionTypes'
+    | 'overallCategories'
+    | 'overallSubcategories'
+    | 'questionTimes'
+
+// A part that was not requested is null (the key is still present).
+export type ExamResultBundleResponse = {
+    result: ExamResult | null
+    longTimeSpend: LongTimeSpendQuestion[] | null
+    effectSize: EffectSize[] | null
+    timelyOrderQuestion: TimelyOrderQuestion[] | null
+    categories: CategoryResponse[] | null
+    overall: OverallExamResultResponse | null
+    overallQuestionTypes: OverallQuestionTypeData[] | null
+    overallCategories: OverallCategoryData[] | null
+    overallSubcategories: OverallCategoryData[] | null
+    questionTimes: QuestionTimeCategoryData[] | null
 }
 
 export type ExamFormRequest = {

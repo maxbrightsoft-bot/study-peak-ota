@@ -444,5 +444,12 @@ export const getIdLinkAccountForPopQuiz = (): number | undefined => {
   return getIdLinkAccount();
 }
 
+export const timeSpanToMinutes = (time?: string): number => {
+  if (!time) return 0
+  const times = time.split(':')
+  if (times.length !== 3) return 0
+  return +times[0] * 60 + +times[1]
+}
+
 export * from './times'
 export * from './html'

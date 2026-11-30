@@ -47,6 +47,7 @@ export const getExamResultMock = async (code: string) => {
                 id: user?.id || 1,
                 fullName: user?.fullName || 'Demo Student',
                 avatar: user?.avatar || '',
+                email: user?.email || '',
             },
             averageScores: session.score * 0.85,
             totalStudent: session.totalStudentsJoined,
@@ -64,7 +65,6 @@ export const getExamResultMock = async (code: string) => {
             courses: session.coursesJson ? JSON.parse(session.coursesJson) : [],
             sessionCourses: session.coursesJson ? JSON.parse(session.coursesJson) : [],
             sessionStudentCourses: session.coursesJson ? JSON.parse(session.coursesJson) : [],
-            student: user ? { id: user.id, fullName: user.fullName, email: user.email } : null,
             questions: questions.map((q: any) => ({
                 id: q.id,
                 questionOrder: q.questionOrder,
@@ -281,6 +281,35 @@ export const getQuestionTimeCategoriesResultsMock = async (code: string) => {
     const data = await getChartData(code, "QUESTION_TIMES");
     return { data: data || [] };
 };
+// Bundle = the `data` of each per-endpoint mock above (overall: the whole body)
+export const getExamResultBundleMock = async (code: string) => {
+    const [result, longTimeSpend, effectSize, timelyOrderQuestion, categories, overall, overallQuestionTypes, overallCategories, questionTimes] = await Promise.all([
+        getExamResultMock(code),
+        getResultsLongTimeSpendMock(code),
+        getResultsEffectSizeMock(code),
+        getResultsTimeOrderQuestionMock(code),
+        getResultsCategoriesMock(code),
+        getOverallResultsMock(code),
+        getOverallQuestionTypesResultsMock(code),
+        getOverallCategoriesResultsMock(code),
+        getQuestionTimeCategoriesResultsMock(code),
+    ]);
+    return {
+        data: {
+            result: result?.data ?? null,
+            longTimeSpend: longTimeSpend.data,
+            effectSize: effectSize.data,
+            timelyOrderQuestion: timelyOrderQuestion.data,
+            categories: categories.data,
+            overall,
+            overallQuestionTypes: overallQuestionTypes.data,
+            overallCategories: overallCategories.data,
+            overallSubcategories: overallCategories.data,
+            questionTimes: questionTimes.data,
+        }
+    };
+};
+
 // --- Textbook Chapter Results (query từ DB) ---
 export const getChapterResultsMock = async (chapterId: number) => {
     const database = await getDb();

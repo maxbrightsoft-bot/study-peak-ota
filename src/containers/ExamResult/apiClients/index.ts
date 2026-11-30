@@ -1,7 +1,7 @@
 import { api } from "@/services/api/apiClient";
 import { BASE_URL } from "@/utils/constants";
 import { getIdLinkAccount } from "@/utils/helpers";
-import { ExamFormRequest, ExamResultRequest } from "../configs/types";
+import { ExamFormRequest, ExamResultBundlePart, ExamResultRequest } from "../configs/types";
 
 const EXAM_SESSION_URL = `${BASE_URL}/api/examSession`;
 const TEXTBOOK_SESSION_URL = `${BASE_URL}/api/textbooksession`
@@ -15,6 +15,18 @@ export const getResults = (code: string, data: ExamResultRequest) => {
             ...(idLinkAccount ? { idLinkAccount } : {})
         }
     });
+};
+// One request for everything the result screen needs (no `parts` = all parts; an empty list is not sent)
+export const getResultsBundle = (code: string, data: ExamResultRequest & { parts?: ExamResultBundlePart[] }) => {
+    const idLinkAccount = getIdLinkAccount();
+    const { parts, ...params } = data
+    return api.get(`${EXAM_SESSION_URL}/${code}/results/bundle`, {
+        params: {
+            ...params,
+            parts: parts?.length ? parts.join(',') : undefined,
+            ...(idLinkAccount ? { idLinkAccount } : {})
+        }
+    })
 };
 export const getResultsLongTimeSpend = (code: string, data: ExamResultRequest) => {
     const idLinkAccount = getIdLinkAccount();
