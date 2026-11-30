@@ -17,7 +17,7 @@ import {
 import useTextbookSolving from "./useTextbookSolving";
 import { useTextbookTimer } from "./useTextbookTimer";
 import useTextbookPause from "./useTextbookPause";
-import { findTargetQuestionForPageRange, isNull, isQuestionAnswered } from "../config/helpers";
+import { findTargetQuestionForPageRange, hasQuestionAnswer, isNull, isQuestionAnswered } from "../config/helpers";
 import { Routes } from "@/navigators/RouteName";
 import { navigate } from "@/navigators/NavigationHelpers";
 import { Alert, findNodeHandle, FlatList, UIManager, View, BackHandler } from "react-native";
@@ -532,7 +532,7 @@ const useTextbook = ({
   const totalTasks = questionList.length;
 
   const completedTasks = useMemo(() => {
-    return questionList.filter(isQuestionAnswered).length;
+    return questionList.filter(hasQuestionAnswer).length;
   }, [questionList]);
 
   const startPageOptions = useMemo(() => {

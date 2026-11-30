@@ -282,16 +282,25 @@ const useAuthStore = create<AuthStore>()(
               formData.append("socket_id", socketId);
               formData.append("channel_name", channelName);
 
+              const state = get();
+              const currentUser = state.user;
+              const currentAcademyDomain = currentUser ? currentUser.academyDomain : academyDomain;
+              const currentIsLearningSpace = currentUser ? !!currentUser.isLearningSpace : !!isLearningSpace;
+
+              const headers: Record<string, string> = {
+                "Content-Type": "multipart/form-data",
+              };
+
+              if (currentIsLearningSpace) {
+                headers[NoAcademyHeaders] = "true";
+              } else if (currentAcademyDomain) {
+                headers[AcademyHeaders] = `${currentAcademyDomain}`;
+              }
+
               const res = await api.post(
                 `${BASE_URL}/api/auth/pusher`,
                 formData,
-                {
-                  headers: {
-                    "Content-Type": "multipart/form-data",
-                    [AcademyHeaders]: academyDomain,
-                    [NoAcademyHeaders]: isLearningSpace,
-                  },
-                }
+                { headers }
               );
 
               return {

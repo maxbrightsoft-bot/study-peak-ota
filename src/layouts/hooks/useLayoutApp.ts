@@ -325,20 +325,24 @@ const useLayoutApp = () => {
 
   useEffect(() => {
     if (pusher) {
-      // Opened for another academy: the first switch after launch has no cleanup holding the live pusher (they
-      // captured it before it existed), so close it here. pusher → undefined re-runs this effect, which connects
-      // for the new academy.
-      if (isPusherForOtherAcademy(useAuthStore.getState().pusherAcademyDomain, user?.academyDomain)) {
+      const { pusherAcademyDomain } = useAuthStore.getState();
+      const switchedToLearningSpace = !!pusherAcademyDomain && !!user?.isLearningSpace;
+      const switchedFromLearningSpace = !pusherAcademyDomain && !user?.isLearningSpace && !!user?.academyDomain;
+      if (
+        switchedToLearningSpace ||
+        switchedFromLearningSpace ||
+        isPusherForOtherAcademy(pusherAcademyDomain, user?.academyDomain)
+      ) {
         void disconnectPusher(pusher, undefined)
       }
       return
     }
     const setupPusher = async () => {
-      const academyDomain = await getDataStorage(ACADEMY_DOMAIN) || user?.academyDomain
-      const token = await getDataStorage(ACCESS_TOKEN)
-      if (!token || !academyDomain) return
-      const isLearningSpace = user?.isLearningSpace || false
-      await initializePusher(academyDomain, isLearningSpace)
+      const isLearningSpace = !!(await getDataStorage(LEARNING_SPACE)) || !!user?.isLearningSpace;
+      const academyDomain = (await getDataStorage(ACADEMY_DOMAIN)) || user?.academyDomain;
+      const token = await getDataStorage(ACCESS_TOKEN);
+      if (!token || (!academyDomain && !isLearningSpace)) return;
+      await initializePusher(academyDomain || "", isLearningSpace);
     };
 
     setupPusher();
@@ -346,7 +350,7 @@ const useLayoutApp = () => {
     return () => {
       cleanupPusherChannels();
     };
-  }, [pusher, user?.academyDomain]);
+  }, [pusher, user?.academyDomain, user?.isLearningSpace]);
 
   useFocusEffect(
     useCallback(() => {
