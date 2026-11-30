@@ -9,8 +9,7 @@ import useAnnouncementOpen from '../useAnnouncementOpen'
 jest.mock('@/navigators/NavigationHelpers', () => ({ navigate: jest.fn() }))
 const mockGetNote = jest.fn()
 jest.mock('@/containers/Home/apiClients', () => ({ getNoteByIdApi: (id: number) => mockGetNote(id) }))
-jest.mock('@/utils/constants', () => ({ FEATURE_STUDYTIMER: true }))
-jest.mock('@/utils/constants', () => ({ FEATURE_MYWRONGNOTE: true }))
+jest.mock('@/utils/constants', () => ({ FEATURE_MYWRONGNOTE: true, FEATURE_STUDYTIMER: true }))
 
 const mockAuthState = { user: { id: 12, roles: ['Student'] } }
 jest.mock('@/store/useAuthStore', () => ({
