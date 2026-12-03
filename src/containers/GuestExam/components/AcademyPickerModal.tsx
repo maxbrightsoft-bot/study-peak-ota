@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react'
 import { FlatList, Modal, Text, TextInput, TouchableOpacity, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { TFunction } from 'i18next'
 import { ScaledSheet } from 'react-native-size-matters'
@@ -59,67 +59,75 @@ const AcademyPickerModal = ({ t, visible, selected, onSelect, onClose }: Academy
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.headerButton} accessibilityLabel={t('close')}>
-            <Ionicons name="close" size={24} color={palette.grey[900]} />
-          </TouchableOpacity>
-          <Text style={styles.title}>{t('guest_select_academy')}</Text>
-          <View style={styles.headerButton} />
-        </View>
-        <Text style={styles.subtitle}>{t('guest_academy_subtitle')}</Text>
-        <View style={styles.search}>
-          <TextField
-            inputRef={inputRef}
-            style={[styles.field, isFocused && styles.fieldFocused]}
-            placeholder={t('guest_academy_search_placeholder')}
-            value={query}
-            onChangeText={setQuery}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            autoFocus
-            autoCorrect={false}
-            spellCheck={false}
-            autoCapitalize="none"
-            rightComponent={
-              <View style={styles.adornments}>
-                {query ? (
-                  <TouchableOpacity
-                    onPress={handleClear}
-                    style={styles.clearButton}
-                    accessibilityLabel={t('guest_academy_clear_search')}
-                  >
-                    <Ionicons name="close-circle" size={20} color={palette.grey[400]} />
-                  </TouchableOpacity>
-                ) : null}
-                <Ionicons name="search" size={20} color={isFocused ? palette.main[600] : palette.grey[500]} />
-              </View>
-            }
-          />
-        </View>
-        {studySpaceVisible ? (
-          <View style={styles.pinned}>
-            <AcademyPickerRow
-              t={t}
-              item={pinned}
-              selected={isSameGuestAcademy(selected, pinned)}
-              onSelect={onSelect}
+      {/* Modal opens a separate native window/VC on iOS, so SafeAreaView needs a provider inside the Modal. */}
+      <SafeAreaProvider>
+        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+          <View style={styles.header}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.headerButton}
+              accessibilityRole="button"
+              accessibilityLabel={t('close')}
+            >
+              <Ionicons name="close" size={24} color={palette.grey[900]} />
+            </TouchableOpacity>
+            <Text style={styles.title}>{t('guest_select_academy')}</Text>
+            <View style={styles.headerButton} />
+          </View>
+          <Text style={styles.subtitle}>{t('guest_academy_subtitle')}</Text>
+          <View style={styles.search}>
+            <TextField
+              inputRef={inputRef}
+              style={[styles.field, isFocused && styles.fieldFocused]}
+              placeholder={t('guest_academy_search_placeholder')}
+              value={query}
+              onChangeText={setQuery}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              autoFocus
+              autoCorrect={false}
+              spellCheck={false}
+              autoCapitalize="none"
+              rightComponent={
+                <View style={styles.adornments}>
+                  {query ? (
+                    <TouchableOpacity
+                      onPress={handleClear}
+                      style={styles.clearButton}
+                      accessibilityLabel={t('guest_academy_clear_search')}
+                    >
+                      <Ionicons name="close-circle" size={20} color={palette.grey[400]} />
+                    </TouchableOpacity>
+                  ) : null}
+                  <Ionicons name="search" size={20} color={isFocused ? palette.main[600] : palette.grey[500]} />
+                </View>
+              }
             />
           </View>
-        ) : null}
-        {academies.length ? <Text style={styles.sectionLabel}>{t('guest_academy_section_label')}</Text> : null}
-        <FlatList
-          data={academies}
-          keyExtractor={item => item.domain}
-          renderItem={renderItem}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          contentContainerStyle={styles.list}
-          onEndReached={loadMore}
-          onEndReachedThreshold={0.5}
-          ListFooterComponent={renderFooter}
-        />
-      </SafeAreaView>
+          {studySpaceVisible ? (
+            <View style={styles.pinned}>
+              <AcademyPickerRow
+                t={t}
+                item={pinned}
+                selected={isSameGuestAcademy(selected, pinned)}
+                onSelect={onSelect}
+              />
+            </View>
+          ) : null}
+          {academies.length ? <Text style={styles.sectionLabel}>{t('guest_academy_section_label')}</Text> : null}
+          <FlatList
+            data={academies}
+            keyExtractor={item => item.domain}
+            renderItem={renderItem}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            contentContainerStyle={styles.list}
+            onEndReached={loadMore}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={renderFooter}
+          />
+        </SafeAreaView>
+      </SafeAreaProvider>
     </Modal>
   )
 }

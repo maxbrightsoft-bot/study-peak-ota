@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react'
 import { ActivityIndicator, Modal, Text, TouchableOpacity, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera'
 import { TFunction } from 'i18next'
@@ -71,16 +71,23 @@ const QrScannerModal = ({ t, visible, onScanned, onClose }: QrScannerModalProps)
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.headerButton} accessibilityLabel={t('close')}>
-            <Ionicons name="close" size={24} color={palette.grey[900]} />
-          </TouchableOpacity>
-          <Text style={styles.title}>{t('guest_scan_qr')}</Text>
-          <View style={styles.headerButton} />
-        </View>
-        {visible && renderBody()}
-      </SafeAreaView>
+      <SafeAreaProvider>
+        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+          <View style={styles.header}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.headerButton}
+              accessibilityRole="button"
+              accessibilityLabel={t('close')}
+            >
+              <Ionicons name="close" size={24} color={palette.grey[900]} />
+            </TouchableOpacity>
+            <Text style={styles.title}>{t('guest_scan_qr')}</Text>
+            <View style={styles.headerButton} />
+          </View>
+          {visible && renderBody()}
+        </SafeAreaView>
+      </SafeAreaProvider>
     </Modal>
   )
 }
@@ -100,8 +107,10 @@ const styles = ScaledSheet.create({
     paddingVertical: '12@ms'
   },
   headerButton: {
-    width: '32@ms',
-    alignItems: 'center'
+    width: '44@ms',
+    height: '44@ms',
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   title: {
     fontSize: '16@ms',
