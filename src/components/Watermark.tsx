@@ -6,7 +6,7 @@ import { hiddenTabBar, Routes } from '@/navigators/RouteName'
 import { useTranslation } from 'react-i18next'
 import { setDemoMode } from '@/demoData/mockInterceptor'
 import { getDataStorage, removeDataStorage, setDataStorage } from '@/utils/storage'
-import { ACCESS_TOKEN, ACADEMY_DOMAIN, LEARNING_SPACE } from '@/utils/constants'
+import { ACCESS_TOKEN, ACADEMY_DOMAIN, LEARNING_SPACE, REFRESH_TOKEN } from '@/utils/constants'
 import { palette } from '@/theme'
 
 const DEMO_MODE_STORAGE_KEY = 'DEMO_MODE'
@@ -47,6 +47,7 @@ const Watermark = () => {
 
       const backup = JSON.parse(backupRaw) as {
         accessToken: string | null
+        refreshToken?: string | null
         academyDomain: string | null
         learningSpace: string | null
         user: ReturnType<typeof useAuthStore.getState>['user']
@@ -56,6 +57,7 @@ const Watermark = () => {
       }
 
       await restoreStorageValue(ACCESS_TOKEN, backup.accessToken)
+      await restoreStorageValue(REFRESH_TOKEN, backup.refreshToken ?? null)
       await restoreStorageValue(ACADEMY_DOMAIN, backup.academyDomain)
       await restoreStorageValue(LEARNING_SPACE, backup.learningSpace)
 

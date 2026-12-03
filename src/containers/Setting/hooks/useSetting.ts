@@ -1,28 +1,26 @@
 import { updateInfoLogin } from "@/containers/StepLogin/apiClients/authService"
 import useAuthStore from "@/store/useAuthStore"
-import { getErrorMessage, toast } from "@/utils/helpers"
+import { getAccessToken, getErrorMessage, getRefreshToken, toast } from "@/utils/helpers"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { UserInfo } from "../configs/types"
 import { GRADE_OPTIONS } from "@/containers/StepLogin/configs/constants"
-import { getDataStorage } from "@/utils/storage"
-import { APPLE_USER_KEY } from "@/utils/constants"
+import { APPLE_USER_KEY, ACCESS_TOKEN, ACADEMY_DOMAIN, LEARNING_SPACE, REFRESH_TOKEN, DEMO_MODE_STORAGE_KEY, DEMO_SESSION_BACKUP_STORAGE_KEY } from "@/utils/constants"
 import { removeAccountApi, agreeConsentApi } from "../apiClients"
 import { useLanguage } from "@/hooks/useLanguage"
 import { POLICY_VERSION } from "../configs/policyContent"
 import { ensureDemoDatabase, isDemoMode, setDemoMode } from "@/demoData/mockInterceptor"
 import { getInfoMock } from "@/demoData/containers/Login/authApi"
-import { ACCESS_TOKEN, ACADEMY_DOMAIN, LEARNING_SPACE } from "@/utils/constants"
-import { setDataStorage, removeDataStorage } from "@/utils/storage"
+import { getDataStorage, removeDataStorage, setDataStorage } from "@/utils/storage"
 import { Routes } from "@/navigators/RouteName"
 import { reset } from "@/navigators/NavigationHelpers"
 
-export const DEMO_MODE_STORAGE_KEY = 'DEMO_MODE'
-export const DEMO_SESSION_BACKUP_STORAGE_KEY = 'DEMO_SESSION_BACKUP'
+export { DEMO_MODE_STORAGE_KEY, DEMO_SESSION_BACKUP_STORAGE_KEY }
 const DEMO_ACADEMY = { id: 1, domain: 'demo-academy', name: 'Demo Academy', image: '' }
 
 export type DemoSessionBackup = {
   accessToken: string | null
+  refreshToken?: string | null
   academyDomain: string | null
   learningSpace: string | null
   user: ReturnType<typeof useAuthStore.getState>['user']
@@ -31,7 +29,7 @@ export type DemoSessionBackup = {
   hasEnteredSelectAcademy: boolean
 }
 
-const restoreStorageValue = async (key: string, value: string | null) => {
+const restoreStorageValue = async (key: string, value?: string | null) => {
   if (value) {
     await setDataStorage(key, value)
     return
@@ -44,7 +42,8 @@ const getCurrentSessionBackup = async (): Promise<DemoSessionBackup> => {
   const currentStore = useAuthStore.getState()
 
   return {
-    accessToken: await getDataStorage(ACCESS_TOKEN),
+    accessToken: await getAccessToken(),
+    refreshToken: await getRefreshToken(),
     academyDomain: await getDataStorage(ACADEMY_DOMAIN),
     learningSpace: await getDataStorage(LEARNING_SPACE),
     user: currentStore.user,
@@ -62,6 +61,7 @@ const saveCurrentSessionBackup = async () => {
 const activateDemoSession = async (demoUser: any) => {
   setDemoMode(true)
   await setDataStorage(ACCESS_TOKEN, 'demo-token-123')
+  await removeDataStorage(REFRESH_TOKEN)
   await setDataStorage(DEMO_MODE_STORAGE_KEY, 'true')
   await setDataStorage(ACADEMY_DOMAIN, DEMO_ACADEMY.domain)
   await removeDataStorage(LEARNING_SPACE)
@@ -77,6 +77,7 @@ const activateDemoSession = async (demoUser: any) => {
 
 export const restorePreviousSession = async (backup: DemoSessionBackup) => {
   await restoreStorageValue(ACCESS_TOKEN, backup.accessToken)
+  await restoreStorageValue(REFRESH_TOKEN, backup.refreshToken)
   await restoreStorageValue(ACADEMY_DOMAIN, backup.academyDomain)
   await restoreStorageValue(LEARNING_SPACE, backup.learningSpace)
 

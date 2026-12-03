@@ -30,6 +30,23 @@ export const getSocket = () => {
   return socket
 }
 
+export const updateSocketToken = (token: string) => {
+  if (
+    socket &&
+    typeof socket.auth === 'object' &&
+    socket.auth !== null &&
+    'academyDomain' in socket.auth
+  ) {
+    socket.auth = {
+      ...socket.auth,
+      token,
+    }
+    if (!socket.connected) {
+      socket.connect()
+    }
+  }
+}
+
 export const disconnectSocket = () => {
   socket?.disconnect()
   socket = null

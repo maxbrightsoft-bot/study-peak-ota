@@ -5,6 +5,7 @@ import {
   APPLE_USER_KEY,
   ACADEMY_DOMAIN,
   ACCESS_TOKEN,
+  REFRESH_TOKEN,
   LEARNING_SPACE,
   KEEP_LOGIN,
 } from '@/utils/constants';
@@ -45,11 +46,10 @@ const useLogin = () => {
     data: any,
     token: string,
     redirectUrl: string,
-    redirectParams?: any
+    redirectParams?: any,
+    refreshToken?: string
   ) => {
-    await setDataStorage(ACCESS_TOKEN, token);
-    await setDataStorage(KEEP_LOGIN, 'true');
-
+    setUser(data);
     data.academyDomain
       ? await setDataStorage(ACADEMY_DOMAIN, data.academyDomain)
       : await removeDataStorage(ACADEMY_DOMAIN);
@@ -58,8 +58,15 @@ const useLogin = () => {
       ? await setDataStorage(LEARNING_SPACE, 'true')
       : await removeDataStorage(LEARNING_SPACE);
 
+    await setDataStorage(ACCESS_TOKEN, token);
+    if (refreshToken) {
+      await setDataStorage(REFRESH_TOKEN, refreshToken);
+    } else {
+      await removeDataStorage(REFRESH_TOKEN);
+    }
+    await setDataStorage(KEEP_LOGIN, 'true');
+
     setRedirectUrl(redirectUrl, redirectParams);
-    setUser(data);
   };
   const handleLogin = async (
     apiLogin: () => Promise<LoginResponse>,
@@ -70,7 +77,7 @@ const useLogin = () => {
     const academyDomain = await getAcademyDomain();
 
     try {
-      const { isFirstLogin, token, user, loginMethod } = await apiLogin();
+      const { isFirstLogin, token, user, loginMethod, refreshToken } = await apiLogin();
       const isAcademy = !!user?.academyDomain || !!user?.isLearningSpace;
 
       const pendingRedirectUrl = useAuthStore.getState().pendingRedirectUrl;
@@ -97,7 +104,8 @@ const useLogin = () => {
         { ...user, isNotEnoughStatements: isFirstLogin, loginMethod },
         token,
         redirectUrl,
-        redirectParams
+        redirectParams,
+        refreshToken
       );
     } catch (error) {
       toast.error(getErrorMessage(t, error));

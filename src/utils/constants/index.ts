@@ -3,6 +3,9 @@ import { PagingResponse } from "../types"
 import { QuestionAnswerType } from "../enums"
 export const KEEP_LOGIN = 'KEEP_LOGIN'
 export const ACCESS_TOKEN = 'ACCESS_TOKEN'
+export const REFRESH_TOKEN = 'REFRESH_TOKEN'
+export const DEMO_MODE_STORAGE_KEY = 'DEMO_MODE'
+export const DEMO_SESSION_BACKUP_STORAGE_KEY = 'DEMO_SESSION_BACKUP'
 export const LanguageHeaders = "Accept-Language"
 export const ACADEMY_DOMAIN = "ACADEMY_DOMAIN"
 export const LEARNING_SPACE = "LEARNING_SPACE"

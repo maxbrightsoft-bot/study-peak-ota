@@ -1,7 +1,8 @@
 import { getInfo, getSuperAdminInfoFromWeb } from '@/containers/Login/apiClients/accountService'
+import { apiRevokeToken } from '@/containers/Login/apiClients/authTokenService'
 import useAuthStore from '@/store/useAuthStore'
 import { Role } from '@/utils/enums'
-import { getAcademyDomain, getAccessToken, getErrorMessage, getLearningSpace, toast } from '@/utils/helpers'
+import { getAcademyDomain, getAccessToken, getErrorMessage, getLearningSpace, getRefreshToken, toast } from '@/utils/helpers'
 import { isPusherForOtherAcademy } from '@/utils/helpers/pusher'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -9,7 +10,7 @@ import { getAcademyDetailApi, getUserAcademies, switchAcademy } from '../apiClie
 import { AcademyResponse, LoginAccessTokenRequest } from '@/utils/types'
 import useLogin from '@/containers/Login/hooks/useLogin'
 import { getDataStorage, removeDataStorage, setDataStorage } from '@/utils/storage'
-import { ACADEMY_DOMAIN, ACCESS_TOKEN, LEARNING_SPACE } from '@/utils/constants'
+import { ACADEMY_DOMAIN, LEARNING_SPACE } from '@/utils/constants'
 import { useFocusEffect, useNavigation } from '@react-navigation/native'
 import { AppState } from 'react-native'
 import { currentScreen, navigate } from '@/navigators/NavigationHelpers'
@@ -19,6 +20,7 @@ import { PusherChannel } from '@pusher/pusher-websocket-react-native'
 import useStudyTimerBadgeRefresh from '@/containers/StudyTimer/hooks/useStudyTimerBadgeRefresh'
 import useStudyTimerGoalNotice from '@/containers/StudyTimer/hooks/useStudyTimerGoalNotice'
 import useAnnouncementRealtime from '@/containers/Announcements/hooks/useAnnouncementRealtime'
+import { ensureValidToken } from '@/services/api/apiClient'
 
 const useLayoutApp = () => {
   const { t } = useTranslation()
@@ -152,11 +154,19 @@ const useLayoutApp = () => {
   }, [redirectUrl, redirectParams])
 
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", nextAppState => {
+    // Wait until persisted user is rehydrated before proactive token check
+    if (user?.id) {
+      ensureValidToken()
+    }
+  }, [user?.id])
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", async (nextAppState) => {
       if (
         appState.current.match(/inactive|background/) &&
         nextAppState === "active"
       ) {
+        await ensureValidToken()
         loadInfo()
       }
 
@@ -202,6 +212,17 @@ const useLayoutApp = () => {
     setLoadingWithoutOverlay(false)
   };
 
+  const revokeStaleRefreshTokenAfterSwitch = async (
+    oldRefreshToken: string | null,
+    prevDomain?: string,
+    prevIsLearningSpace?: boolean
+  ) => {
+    if (!oldRefreshToken) return;
+    const currentRefreshToken = await getRefreshToken().catch(() => null);
+    if (currentRefreshToken === oldRefreshToken) return;
+    apiRevokeToken(oldRefreshToken, prevDomain, prevIsLearningSpace).catch(() => {});
+  };
+
   const handleSwitchAcademy = async (
     isLearningSpace: boolean,
     selectedAcademy?: AcademyResponse,
@@ -229,6 +250,9 @@ const useLayoutApp = () => {
 
     isLoading && setLoadingWithoutOverlay(true)
     try {
+      const prevDomain = user?.academyDomain
+      const prevIsLearningSpace = user?.isLearningSpace
+      const oldRefreshToken = await getRefreshToken().catch(() => null)
       const academyId = selectedAcademy ? selectedAcademy.id : 0
       const academyDomain = selectedAcademy
         ? selectedAcademy.domain
@@ -250,6 +274,7 @@ const useLayoutApp = () => {
         redirectUrlProp
       )
 
+      await revokeStaleRefreshTokenAfterSwitch(oldRefreshToken, prevDomain, prevIsLearningSpace)
       setSelectAcademy(selectedAcademy)
     } catch (error) {
       toast.error(getErrorMessage(t, error))
@@ -294,6 +319,9 @@ const useLayoutApp = () => {
   ) => {
     setLoadingWithoutOverlay(true)
     try {
+      const prevDomain = user?.academyDomain
+      const prevIsLearningSpace = user?.isLearningSpace
+      const oldRefreshToken = await getRefreshToken().catch(() => null)
       const res = await switchAcademy(0, Role.Student)
       const data = res.data
       const requestBody: LoginAccessTokenRequest = {
@@ -309,6 +337,7 @@ const useLayoutApp = () => {
         undefined,
         false
       )
+      await revokeStaleRefreshTokenAfterSwitch(oldRefreshToken, prevDomain, prevIsLearningSpace)
     } catch (error) {
       toast.error(getErrorMessage(t, error))
     }
@@ -340,7 +369,7 @@ const useLayoutApp = () => {
     const setupPusher = async () => {
       const isLearningSpace = !!(await getDataStorage(LEARNING_SPACE)) || !!user?.isLearningSpace;
       const academyDomain = (await getDataStorage(ACADEMY_DOMAIN)) || user?.academyDomain;
-      const token = await getDataStorage(ACCESS_TOKEN);
+      const token = await getAccessToken();
       if (!token || (!academyDomain && !isLearningSpace)) return;
       await initializePusher(academyDomain || "", isLearningSpace);
     };
