@@ -13,11 +13,16 @@ import {
   NoAcademyHeaders,
   PUSHER_CONFIG,
   ACCESS_TOKEN,
+  REFRESH_TOKEN,
   ACADEMY_DOMAIN,
   LEARNING_SPACE,
   REDIRECT_URL,
   APPLE_USER_KEY,
+  DEMO_MODE_STORAGE_KEY,
+  DEMO_SESSION_BACKUP_STORAGE_KEY,
 } from "@/utils/constants";
+import { getRefreshToken } from "@/utils/helpers";
+import { apiRevokeToken } from "@/containers/Login/apiClients/authTokenService";
 import {
   AcademyResponse,
   LanguageResponse,
@@ -118,6 +123,8 @@ interface StoreActions {
 }
 
 type AuthStore = StoreState & StoreActions;
+
+let logoutPromise: Promise<void> | null = null;
 
 const useAuthStore = create<AuthStore>()(
   persist(
@@ -445,42 +452,84 @@ const useAuthStore = create<AuthStore>()(
       },
 
       logout: async () => {
-        const { pusher, channel, disconnectPusher, clearCrashlyticsUser } = get();
-        await GoogleSignin.signOut();
+        if (logoutPromise) {
+          return logoutPromise;
+        }
 
-        await disconnectPusher(pusher, channel);
-        disconnectSocket();
-        toast.dismiss()
-        clearCrashlyticsUser()
+        logoutPromise = (async () => {
+          const { pusher, channel, disconnectPusher, clearCrashlyticsUser, user } = get();
 
-        set((state) => ({
-          isLoading: false,
-          user: null,
-          academies: [],
-          selectedAcademy: null,
-          timers: [],
-          alarm: null,
-          activeTimerId: undefined,
-          activeTimerSeconds: undefined,
-          pusher: undefined,
-          channel: undefined,
-          isDemoMode: false,
-          hasConsented: false,
-        }));
+          // Capture refresh token (and any backed-up real session in demo mode) before clearing storage
+          const prevDomain = user?.academyDomain;
+          const prevIsLearningSpace = user?.isLearningSpace;
+          const refreshToken = await getRefreshToken().catch(() => null);
+          const demoBackupRaw = await AsyncStorage.getItem(DEMO_SESSION_BACKUP_STORAGE_KEY).catch(() => null);
+          let demoBackupRefreshToken: string | null = null;
+          let demoBackupDomain: string | undefined;
+          let demoBackupIsLearningSpace: boolean | undefined;
+          if (demoBackupRaw) {
+            try {
+              const parsed = JSON.parse(demoBackupRaw);
+              demoBackupRefreshToken = parsed?.refreshToken ?? null;
+              demoBackupDomain = parsed?.academyDomain ?? parsed?.user?.academyDomain;
+              demoBackupIsLearningSpace = parsed?.learningSpace === 'true' || !!parsed?.user?.isLearningSpace;
+            } catch { }
+          }
 
-        const keysToRemove = [
-          ACCESS_TOKEN,
-          ACADEMY_DOMAIN,
-          LEARNING_SPACE,
-          REDIRECT_URL,
-          APPLE_USER_KEY,
-        ].filter((key): key is string => typeof key === 'string');
-        await AsyncStorage.multiRemove(keysToRemove);
-        // Tắt demo mode khi logout
-        try {
-          const { setDemoMode } = require('@/demoData/mockInterceptor');
-          setDemoMode(false);
-        } catch {}
+          const keysToRemove = [
+            ACCESS_TOKEN,
+            REFRESH_TOKEN,
+            ACADEMY_DOMAIN,
+            LEARNING_SPACE,
+            REDIRECT_URL,
+            APPLE_USER_KEY,
+            DEMO_MODE_STORAGE_KEY,
+            DEMO_SESSION_BACKUP_STORAGE_KEY,
+          ].filter((key): key is string => typeof key === 'string');
+          await AsyncStorage.multiRemove(keysToRemove);
+
+          set(() => ({
+            isLoading: false,
+            user: null,
+            academies: [],
+            selectedAcademy: null,
+            timers: [],
+            alarm: null,
+            activeTimerId: undefined,
+            activeTimerSeconds: undefined,
+            pusher: undefined,
+            channel: undefined,
+            isDemoMode: false,
+            hasConsented: false,
+          }));
+
+          try {
+            const { setDemoMode } = require('@/demoData/mockInterceptor');
+            setDemoMode(false);
+          } catch { }
+
+          toast.dismiss();
+          clearCrashlyticsUser();
+
+          if (refreshToken) {
+            apiRevokeToken(refreshToken, prevDomain, prevIsLearningSpace).catch((revokeErr: any) => {
+              if (__DEV__) console.warn('[Logout] Revoke token failed:', revokeErr?.message || revokeErr?.response?.status);
+            });
+          }
+          if (demoBackupRefreshToken && demoBackupRefreshToken !== refreshToken) {
+            apiRevokeToken(demoBackupRefreshToken, demoBackupDomain, demoBackupIsLearningSpace).catch((revokeErr: any) => {
+              if (__DEV__) console.warn('[Logout] Revoke demo backup token failed:', revokeErr?.message || revokeErr?.response?.status);
+            });
+          }
+
+          await GoogleSignin.signOut().catch(() => { });
+          await disconnectPusher(pusher, channel).catch(() => { });
+          disconnectSocket();
+        })().finally(() => {
+          logoutPromise = null;
+        });
+
+        return logoutPromise;
       },
     })),
     {

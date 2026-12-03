@@ -1,6 +1,6 @@
 import { decode as base64Decode } from 'base-64'
 import { AxiosResponse } from 'axios'
-import { ACCESS_TOKEN, BASE_URL, DATE_MIN_VALUE, DATE_TIME_MIN_VALUE, DefaultErrorMessage, ErrorMessages, UPDATE_REQUIRED } from '../constants'
+import { ACCESS_TOKEN, REFRESH_TOKEN, BASE_URL, DATE_MIN_VALUE, DATE_TIME_MIN_VALUE, DefaultErrorMessage, ErrorMessages, UPDATE_REQUIRED } from '../constants'
 import { TFunction } from 'i18next'
 import i18n from '@/languages/i18n'
 import moment from 'moment'
@@ -185,6 +185,14 @@ export const getLearningSpace = async () => {
 export const getAccessToken = async () => {
   try {
     return await getDataStorage(ACCESS_TOKEN)
+  } catch (err) {
+    return null
+  }
+}
+
+export const getRefreshToken = async () => {
+  try {
+    return await getDataStorage(REFRESH_TOKEN)
   } catch (err) {
     return null
   }

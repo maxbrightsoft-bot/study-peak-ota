@@ -1,5 +1,5 @@
 import useAuthStore from "@/store/useAuthStore"
-import { ACADEMY_DOMAIN, ACCESS_TOKEN, KEEP_LOGIN, LEARNING_SPACE, REDIRECT_URL } from "@/utils/constants"
+import { ACADEMY_DOMAIN, ACCESS_TOKEN, KEEP_LOGIN, LEARNING_SPACE, REFRESH_TOKEN } from "@/utils/constants"
 import { getErrorMessage, toast } from "@/utils/helpers"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -19,9 +19,15 @@ const useLoginPhoneNumber = () => {
         data: any,
         token: string,
         redirectUrl: string,
-        redirectParams?: any
+        redirectParams?: any,
+        refreshToken?: string
     ) => {
         await setDataStorage(ACCESS_TOKEN, token);
+        if (refreshToken) {
+            await setDataStorage(REFRESH_TOKEN, refreshToken);
+        } else {
+            await removeDataStorage(REFRESH_TOKEN);
+        }
         await setDataStorage(KEEP_LOGIN, 'true');
         !data.academyDomain && await removeDataStorage(ACADEMY_DOMAIN);
         !!data.academyDomain && await setDataStorage(ACADEMY_DOMAIN, data.academyDomain);
@@ -49,7 +55,7 @@ const useLoginPhoneNumber = () => {
             if (!academyDomain) await setDataStorage(LEARNING_SPACE, "true")
             const res = await loginPhone(academyDomain, data)
             const loginResponse = res?.data
-            const { isFirstLogin, token, user } = loginResponse
+            const { isFirstLogin, token, user, refreshToken } = loginResponse
             const isAcademy = !!user?.academyDomain || !!user?.isLearningSpace
             const needToRegister = isFirstLogin && isAcademy;
 
@@ -75,7 +81,8 @@ const useLoginPhoneNumber = () => {
                 },
                 token,
                 redirectUrl,
-                redirectParams
+                redirectParams,
+                refreshToken
             )
         } catch (error: any) {
             if (error?.response?.status === 500 && error?.response?.data?.title === "PhoneNumberIsDuplicated")
