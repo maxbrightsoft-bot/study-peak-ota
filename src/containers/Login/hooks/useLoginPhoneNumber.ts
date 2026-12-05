@@ -8,6 +8,7 @@ import { Role } from "@/utils/enums"
 import { PhoneLoginRequest } from "../configs/types"
 import { Routes } from "@/navigators/RouteName"
 import { removeDataStorage, setDataStorage } from "@/utils/storage"
+import { discardRefreshTokenIfRestored } from "@/services/auth/deviceBinding"
 
 const useLoginPhoneNumber = () => {
     const { user, setLoading, setUser, setHasEnteredSelectAcademy, setRedirectUrl } = useAuthStore()
@@ -22,6 +23,7 @@ const useLoginPhoneNumber = () => {
         redirectParams?: any,
         refreshToken?: string
     ) => {
+        await discardRefreshTokenIfRestored();
         await setDataStorage(ACCESS_TOKEN, token);
         if (refreshToken) {
             await setDataStorage(REFRESH_TOKEN, refreshToken);

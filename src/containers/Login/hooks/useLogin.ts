@@ -23,6 +23,7 @@ import { Routes } from '@/navigators/RouteName';
 import appleAuth from '@invertase/react-native-apple-authentication';
 import { useState } from 'react';
 import { Platform } from 'react-native';
+import { discardRefreshTokenIfRestored } from '@/services/auth/deviceBinding';
 
 const useLogin = () => {
   const { t } = useTranslation();
@@ -49,7 +50,14 @@ const useLogin = () => {
     redirectParams?: any,
     refreshToken?: string
   ) => {
-    setUser(data);
+    await discardRefreshTokenIfRestored();
+    await setDataStorage(ACCESS_TOKEN, token);
+    if (refreshToken) {
+      await setDataStorage(REFRESH_TOKEN, refreshToken);
+    } else {
+      await removeDataStorage(REFRESH_TOKEN);
+    }
+
     data.academyDomain
       ? await setDataStorage(ACADEMY_DOMAIN, data.academyDomain)
       : await removeDataStorage(ACADEMY_DOMAIN);
@@ -58,14 +66,9 @@ const useLogin = () => {
       ? await setDataStorage(LEARNING_SPACE, 'true')
       : await removeDataStorage(LEARNING_SPACE);
 
-    await setDataStorage(ACCESS_TOKEN, token);
-    if (refreshToken) {
-      await setDataStorage(REFRESH_TOKEN, refreshToken);
-    } else {
-      await removeDataStorage(REFRESH_TOKEN);
-    }
     await setDataStorage(KEEP_LOGIN, 'true');
 
+    setUser(data);
     setRedirectUrl(redirectUrl, redirectParams);
   };
   const handleLogin = async (
