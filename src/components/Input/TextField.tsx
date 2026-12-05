@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo } from 'react'
 import { View, Text, TextInput, TouchableOpacity, Platform, KeyboardTypeOptions, TextInputProps } from 'react-native'
 import styles from './styles'
 import { palette } from '@/theme'
+import { getCaretAfterEdit, mapCaretToFormatted } from '@/utils/helpers/caret'
 
 export const KeyboardType = {
   default: 'default',
@@ -99,16 +100,30 @@ const TextField = ({
   const internalRef = React.useRef<TextInput>(null)
   const resolvedRef = inputRef || internalRef
   const isPasswordField = secureTextEntry !== undefined
-  const shouldUseNativeText = Platform.OS === 'android' && !isPasswordField
+  // Uncontrolled on every platform: a controlled value re-sent by an async form (Formik) breaks iOS Hangul/CJK composition.
+  // Password fields, and exam-code fields on iOS, never take IME input and stay controlled.
+  const shouldUseNativeText = !isPasswordField && !(isExamCode && Platform.OS === 'ios')
   const nativeTextRef = React.useRef(value ?? '')
   const initialDefaultValueRef = React.useRef(value ?? '')
+  const caretAfterEditRef = React.useRef<number | null>(null)
 
   useEffect(() => {
     if (!shouldUseNativeText) return
     const nextValue = value ?? ''
-    if (nextValue !== nativeTextRef.current) {
-      nativeTextRef.current = nextValue
-      resolvedRef.current?.setNativeProps({ text: nextValue })
+    const typedText = nativeTextRef.current
+    const caretAfterEdit = caretAfterEditRef.current
+    caretAfterEditRef.current = null
+    if (nextValue === typedText) return
+
+    nativeTextRef.current = nextValue
+    const input = resolvedRef.current
+    input?.setNativeProps({ text: nextValue })
+
+    // The parent reformatted what was just typed (e.g. phone dashes). Native keeps the caret's distance
+    // from the end, which is off by one when a separator moves after it, so put it back after the same characters.
+    if (caretAfterEdit !== null && input?.isFocused?.() && typeof input.setSelection === 'function') {
+      const caret = mapCaretToFormatted(typedText, caretAfterEdit, nextValue)
+      requestAnimationFrame(() => resolvedRef.current?.setSelection?.(caret, caret))
     }
   }, [value, shouldUseNativeText, resolvedRef])
 
@@ -121,10 +136,13 @@ const TextField = ({
           resolvedRef.current?.setNativeProps({ text: cleanedText })
         }
       }
+      if (shouldUseNativeText) {
+        caretAfterEditRef.current = getCaretAfterEdit(nativeTextRef.current, cleanedText)
+      }
       nativeTextRef.current = cleanedText
       onChangeText && onChangeText(cleanedText)
     },
-    [onChangeText, isExamCode, resolvedRef]
+    [onChangeText, isExamCode, resolvedRef, shouldUseNativeText]
   )
 
   const inputHeight = useMemo(() => {
