@@ -8,6 +8,7 @@ import { setDemoMode } from '@/demoData/mockInterceptor'
 import { getDataStorage, removeDataStorage, setDataStorage } from '@/utils/storage'
 import { ACCESS_TOKEN, ACADEMY_DOMAIN, LEARNING_SPACE, REFRESH_TOKEN } from '@/utils/constants'
 import { palette } from '@/theme'
+import { discardRefreshTokenIfRestored } from '@/services/auth/deviceBinding'
 
 const DEMO_MODE_STORAGE_KEY = 'DEMO_MODE'
 const DEMO_SESSION_BACKUP_STORAGE_KEY = 'DEMO_SESSION_BACKUP'
@@ -39,6 +40,7 @@ const Watermark = () => {
       setDemoMode(false)
       await removeDataStorage(DEMO_MODE_STORAGE_KEY)
 
+      await discardRefreshTokenIfRestored()
       const backupRaw = await getDataStorage(DEMO_SESSION_BACKUP_STORAGE_KEY)
       if (!backupRaw) {
         await logout()

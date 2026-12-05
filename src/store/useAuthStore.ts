@@ -22,6 +22,8 @@ import {
   DEMO_SESSION_BACKUP_STORAGE_KEY,
 } from "@/utils/constants";
 import { getRefreshToken } from "@/utils/helpers";
+import { bumpSessionEpoch } from "@/services/auth/sessionEpoch";
+import { discardRefreshTokenIfRestored } from "@/services/auth/deviceBinding";
 import { apiRevokeToken } from "@/containers/Login/apiClients/authTokenService";
 import {
   AcademyResponse,
@@ -457,6 +459,8 @@ const useAuthStore = create<AuthStore>()(
         }
 
         logoutPromise = (async () => {
+          bumpSessionEpoch();
+          await discardRefreshTokenIfRestored();
           const { pusher, channel, disconnectPusher, clearCrashlyticsUser, user } = get();
 
           // Capture refresh token (and any backed-up real session in demo mode) before clearing storage

@@ -14,6 +14,7 @@ import { getInfoMock } from "@/demoData/containers/Login/authApi"
 import { getDataStorage, removeDataStorage, setDataStorage } from "@/utils/storage"
 import { Routes } from "@/navigators/RouteName"
 import { reset } from "@/navigators/NavigationHelpers"
+import { discardRefreshTokenIfRestored } from "@/services/auth/deviceBinding"
 
 export { DEMO_MODE_STORAGE_KEY, DEMO_SESSION_BACKUP_STORAGE_KEY }
 const DEMO_ACADEMY = { id: 1, domain: 'demo-academy', name: 'Demo Academy', image: '' }
@@ -233,6 +234,7 @@ const useSetting = () => {
   const handleExitDemoMode = async () => {
     setLoading(true)
     try {
+      await discardRefreshTokenIfRestored()
       const backupRaw = await getDataStorage(DEMO_SESSION_BACKUP_STORAGE_KEY)
       if (!backupRaw) {
         toast.error(t('demo_mode_session_not_found'))

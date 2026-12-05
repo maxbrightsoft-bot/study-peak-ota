@@ -20,6 +20,8 @@ import { getDataStorage, setDataStorage } from '@/utils/storage';
 import { decodeJwtPayload, getAccessToken, getRefreshToken } from '@/utils/helpers';
 import { apiBootstrapRefreshToken, apiRefreshToken, apiRevokeToken } from '@/containers/Login/apiClients/authTokenService';
 import { updateSocketToken } from '@/services/socket';
+import { getSessionEpoch } from '@/services/auth/sessionEpoch';
+import { discardRefreshTokenIfRestored } from '@/services/auth/deviceBinding';
 import useAuthStore from '@/store/useAuthStore';
 import useAppStore, { waitForAppStoreHydration } from '@/store/useAppStore';
 import { applyMockAdapter } from '@/demoData/mockInterceptor';
@@ -54,6 +56,7 @@ export const executeTokenRefresh = async (): Promise<string> => {
 
   refreshPromise = (async () => {
     try {
+      await discardRefreshTokenIfRestored();
       const currentAccessToken = await getAccessToken();
       const currentRefreshToken = await getRefreshToken();
 
@@ -65,17 +68,26 @@ export const executeTokenRefresh = async (): Promise<string> => {
       }
 
       const currentUser = useAuthStore.getState().user;
+      const requestDomain = currentUser?.academyDomain;
+      const requestIsLearningSpace = currentUser?.isLearningSpace;
+      const epoch = getSessionEpoch();
       const res = await apiRefreshToken(
         currentAccessToken || '',
         currentRefreshToken,
-        currentUser?.academyDomain,
-        currentUser?.isLearningSpace
+        requestDomain,
+        requestIsLearningSpace
       );
 
       const { accessToken: newAccessToken, refreshToken: newRefreshToken } = res?.data || {};
 
       if (!newAccessToken || !newRefreshToken) {
         throw new Error('Invalid refresh token response');
+      }
+
+      // Logout happened while the refresh was in flight: do not resurrect the session.
+      if (getSessionEpoch() !== epoch || !useAuthStore.getState().user) {
+        apiRevokeToken(newRefreshToken, requestDomain, requestIsLearningSpace).catch(() => {});
+        throw new Error('Session ended during refresh');
       }
 
       await setDataStorage(ACCESS_TOKEN, newAccessToken);
@@ -131,6 +143,7 @@ const bootstrapRefreshTokenIfNeeded = async (
   const expectedIsLearningSpace = !!user.isLearningSpace;
   bootstrapPromise = (async () => {
     try {
+      const epoch = getSessionEpoch();
       const res = await apiBootstrapRefreshToken(
         currentAccessToken!,
         user.academyDomain,
@@ -143,6 +156,7 @@ const bootstrapRefreshTokenIfNeeded = async (
         !newRefreshToken ||
         !latestUser?.id ||
         latestUser.id !== expectedUserId ||
+        getSessionEpoch() !== epoch ||
         (latestUser.academyDomain || '') !== expectedAcademyDomain ||
         !!latestUser.isLearningSpace !== expectedIsLearningSpace ||
         latestAccessToken !== currentAccessToken
@@ -181,6 +195,8 @@ export const ensureValidToken = async (thresholdSeconds = 300): Promise<string |
   const authState = useAuthStore.getState();
   const user = authState.user;
   if (!user?.id || authState.isDemoMode) return null;
+
+  await discardRefreshTokenIfRestored();
 
   const currentAccessToken = await getAccessToken();
   let currentRefreshToken = await getRefreshToken();
@@ -286,7 +302,7 @@ export const ensureValidToken = async (thresholdSeconds = 300): Promise<string |
           const sentAuth = originalRequest.headers?.Authorization as string | undefined;
           const sentToken = sentAuth?.startsWith('Bearer ') ? sentAuth.slice(7) : null;
           const latestToken = await getAccessToken();
-          if (latestToken && sentToken && latestToken !== sentToken) {
+          if (latestToken && latestToken !== sentToken) {
             originalRequest.headers.Authorization = `Bearer ${latestToken}`;
             return (originalRequest.__instance || api)(originalRequest);
           }
