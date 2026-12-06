@@ -50,6 +50,34 @@ const MyWrongNoteCard = () => {
     : MyDeadlineState.None
   const tone = deadlineTone(deadlineState)
 
+  // Keep chip box styles on View rather than Text: on iOS Paper, Text with borderRadius + overflow: 'hidden' + padding can clip/hide completely.
+  const chips = [
+    {
+      key: 'todo',
+      label: t('mywrongnote_chip_todo', { n: summary.todoCount }),
+      color: palette.error.dark,
+      bg: palette.error.lighter
+    },
+    {
+      key: 'rejected',
+      label: t('mywrongnote_chip_rejected', { n: summary.rejectedCount }),
+      color: palette.warning.darker,
+      bg: palette.warning.lighter
+    },
+    {
+      key: 'pending',
+      label: t('mywrongnote_chip_pending', { n: summary.pendingCount }),
+      color: palette.success.dark,
+      bg: palette.green_support[100]
+    },
+    {
+      key: 'approved',
+      label: t('mywrongnote_chip_approved', { n: summary.approvedCount }),
+      color: palette.grey[700],
+      bg: palette.grey[100]
+    }
+  ]
+
   // deepLinkKey makes the hub treat this as a fresh navigation (no exam = show the list).
   const openHub = () =>
     navigate(Routes.Auth.MyWrongNote, { deepLinkKey: Date.now(), examSessionId: undefined })
@@ -67,10 +95,11 @@ const MyWrongNoteCard = () => {
         <Ionicons name="chevron-forward" size={18} color={palette.grey[400]} />
       </View>
       <View style={styles.countsRow}>
-        <Text style={[styles.count, styles.countTodo]}>{t('mywrongnote_chip_todo', { n: summary.todoCount })}</Text>
-        <Text style={[styles.count, styles.countRejected]}>{t('mywrongnote_chip_rejected', { n: summary.rejectedCount })}</Text>
-        <Text style={[styles.count, styles.countPending]}>{t('mywrongnote_chip_pending', { n: summary.pendingCount })}</Text>
-        <Text style={styles.count}>{t('mywrongnote_chip_approved', { n: summary.approvedCount })}</Text>
+        {chips.map((c) => (
+          <View key={c.key} style={[styles.chip, { backgroundColor: c.bg }]}>
+            <Text style={[styles.chipText, { color: c.color }]}>{c.label}</Text>
+          </View>
+        ))}
       </View>
       {nextDeadline && (
         <TouchableOpacity
@@ -110,27 +139,13 @@ const styles = ScaledSheet.create({
     flexWrap: 'wrap',
     gap: '8@ms'
   },
-  count: {
-    ...TYPO.body4,
-    color: palette.grey[700],
-    backgroundColor: palette.grey[100],
+  chip: {
     paddingHorizontal: '10@ms',
     paddingVertical: '4@ms',
-    borderRadius: '999@ms',
-    overflow: 'hidden'
+    borderRadius: '999@ms'
   },
-  // Same colours as the hub's count chips (MyWrongNoteHeader).
-  countTodo: {
-    color: palette.error.dark,
-    backgroundColor: palette.error.lighter
-  },
-  countRejected: {
-    color: palette.warning.darker,
-    backgroundColor: palette.warning.lighter
-  },
-  countPending: {
-    color: palette.success.dark,
-    backgroundColor: palette.green_support[100]
+  chipText: {
+    ...TYPO.body4
   },
   deadline: {
     marginTop: '12@ms',
