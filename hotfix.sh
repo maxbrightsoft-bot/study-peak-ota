@@ -18,6 +18,9 @@ fi
 set -a
 source "$SCRIPT_DIR/.env"
 set +a
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+  export GH_TOKEN="$GITHUB_TOKEN"
+fi
 
 GH_CMD="gh"
 if ! command -v gh >/dev/null 2>&1; then
@@ -224,7 +227,7 @@ SHA=$(echo $SHA_RESPONSE | $NODE_CMD -pe "try { JSON.parse(require('fs').readFil
 # Fetch current JSON to keep URLs if platform skipped
 CURRENT_DATA_BASE64=$(echo $SHA_RESPONSE | $NODE_CMD -pe "try { JSON.parse(require('fs').readFileSync(0)).content } catch(e) { '' }")
 if [ -n "$CURRENT_DATA_BASE64" ]; then
-  CURRENT_JSON=$(echo "$CURRENT_DATA_BASE64" | base64 -d)
+  CURRENT_JSON=$(echo "$CURRENT_DATA_BASE64" | tr -d '\r\n ' | base64 -d 2>/dev/null || echo "{}")
 else
   CURRENT_JSON="{}"
 fi
@@ -236,10 +239,18 @@ NEW_ANDROID_URL="https://github.com/$GITHUB_REPO/releases/download/ota-v$TAG_VER
 NEW_IOS_URL="https://github.com/$GITHUB_REPO/releases/download/ota-v$TAG_VERSION/ios.zip"
 
 if [ "$PLATFORM" == "ios" ]; then
-  NEW_ANDROID_URL=$PREV_ANDROID_URL
+  if [ "${KEEP_PREV_URL:-true}" == "true" ]; then
+    NEW_ANDROID_URL=$PREV_ANDROID_URL
+  else
+    NEW_ANDROID_URL=""
+  fi
 fi
 if [ "$PLATFORM" == "android" ]; then
-  NEW_IOS_URL=$PREV_IOS_URL
+  if [ "${KEEP_PREV_URL:-true}" == "true" ]; then
+    NEW_IOS_URL=$PREV_IOS_URL
+  else
+    NEW_IOS_URL=""
+  fi
 fi
 
 BUILD_TIME=$(date +%s)
@@ -253,9 +264,9 @@ JSON_CONTENT="{
 }"
 
 if [[ "$OSTYPE" == "linux-gnu"* ]]; then
-  CONTENT=$(echo "$JSON_CONTENT" | base64 -w 0)
+  CONTENT=$(echo "$JSON_CONTENT" | base64 -w 0 | tr -d '\r\n')
 else
-  CONTENT=$(echo "$JSON_CONTENT" | base64 | tr -d '\n')
+  CONTENT=$(echo "$JSON_CONTENT" | base64 | tr -d '\r\n')
 fi
 
 if [ -z "$SHA" ] || [ "$SHA" = "undefined" ] || [ "$SHA" = "null" ]; then
@@ -264,7 +275,7 @@ else
   SHA_FIELD=", \"sha\": \"$SHA\""
 fi
 
-curl -s -X PUT \
+UPDATE_RESPONSE=$(curl -s -X PUT \
   -H "Authorization: token $GITHUB_TOKEN" \
   -H "Content-Type: application/json" \
   "https://api.github.com/repos/$GITHUB_REPO/contents/update.json" \
@@ -272,7 +283,8 @@ curl -s -X PUT \
     \"message\": \"OTA v$VERSION\",
     \"content\": \"$CONTENT\"
     $SHA_FIELD
-  }"
+  }")
+echo "$UPDATE_RESPONSE" | $NODE_CMD -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); if (!d.commit) { console.error('Failed to update update.json:', d); process.exit(1); }"
 
 echo ""
 echo "=== ??OTA v$VERSION ($( [[ -z "$PLATFORM" ]] && echo "Both" || echo "$PLATFORM" )) deployed successfully ==="

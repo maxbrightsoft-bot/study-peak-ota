@@ -127,6 +127,17 @@ interface StoreActions {
 type AuthStore = StoreState & StoreActions;
 
 let logoutPromise: Promise<void> | null = null;
+let pusherLifecycleQueue: Promise<void> = Promise.resolve();
+let isPusherConnected = false;
+let isPusherDisconnecting = false;
+let activePusherGeneration = 0;
+
+// Serialize native Pusher init/disconnect calls so academy-switch cleanup never races the next connect on iOS.
+const runPusherSerialized = <T>(task: () => Promise<T>): Promise<T> => {
+  const run = pusherLifecycleQueue.then(task, task);
+  pusherLifecycleQueue = run.then(() => undefined, () => undefined);
+  return run;
+};
 
 const useAuthStore = create<AuthStore>()(
   persist(
@@ -275,81 +286,94 @@ const useAuthStore = create<AuthStore>()(
           return undefined as any;
         }
 
-        const { pusher } = get();
-        if (pusher) return pusher;
+        return runPusherSerialized(async () => {
+          const current = get();
+          if (current.isDemoMode) {
+            return undefined as any;
+          }
+          if (current.pusher && isPusherConnected) {
+            return current.pusher;
+          }
 
-        const instance = Pusher.getInstance();
+          const instance = Pusher.getInstance();
 
-        await instance.init({
-          apiKey: PUSHER_CONFIG.key,
-          cluster: PUSHER_CONFIG.cluster,
-          useTLS: true,
+          await instance.init({
+            apiKey: PUSHER_CONFIG.key,
+            cluster: PUSHER_CONFIG.cluster,
+            useTLS: true,
 
-          onAuthorizer: async (channelName, socketId) => {
-            try {
-              const formData = new FormData();
-              formData.append("socket_id", socketId);
-              formData.append("channel_name", channelName);
+            onAuthorizer: async (channelName, socketId) => {
+              try {
+                const formData = new FormData();
+                formData.append("socket_id", socketId);
+                formData.append("channel_name", channelName);
 
-              const state = get();
-              const currentUser = state.user;
-              const currentAcademyDomain = currentUser ? currentUser.academyDomain : academyDomain;
-              const currentIsLearningSpace = currentUser ? !!currentUser.isLearningSpace : !!isLearningSpace;
+                const state = get();
+                const currentUser = state.user;
+                const currentAcademyDomain = currentUser ? currentUser.academyDomain : academyDomain;
+                const currentIsLearningSpace = currentUser ? !!currentUser.isLearningSpace : !!isLearningSpace;
 
-              const headers: Record<string, string> = {
-                "Content-Type": "multipart/form-data",
-              };
+                const headers: Record<string, string> = {
+                  "Content-Type": "multipart/form-data",
+                };
 
-              if (currentIsLearningSpace) {
-                headers[NoAcademyHeaders] = "true";
-              } else if (currentAcademyDomain) {
-                headers[AcademyHeaders] = `${currentAcademyDomain}`;
+                if (currentIsLearningSpace) {
+                  headers[NoAcademyHeaders] = "true";
+                } else if (currentAcademyDomain) {
+                  headers[AcademyHeaders] = `${currentAcademyDomain}`;
+                }
+
+                const res = await api.post(
+                  `${BASE_URL}/api/auth/pusher`,
+                  formData,
+                  { headers }
+                );
+
+                return {
+                  auth: res?.data?.auth || "",
+                  channel_data: res?.data?.channel_data || "",
+                };
+              } catch (err) {
+                console.error("[Pusher] Authorizer failed:", err);
+                return {
+                  auth: "",
+                  channel_data: "",
+                };
               }
+            },
 
-              const res = await api.post(
-                `${BASE_URL}/api/auth/pusher`,
-                formData,
-                { headers }
-              );
+            onConnectionStateChange: (state) => {
+              // if (__DEV__) console.log("[Pusher] State:", state);
+              if (state === "DISCONNECTED") {
+                autoReconnectPusher(instance);
+              }
+            },
 
-              return {
-                auth: res?.data?.auth || "",
-                channel_data: res?.data?.channel_data || "",
-              };
-            } catch (err) {
-              console.error("[Pusher] Authorizer failed:", err);
-              return {
-                auth: "",
-                channel_data: "",
-              };
-            }
-          },
+            onError: (error) => {
+              console.error("[Pusher] Error:", error);
+            },
+          });
 
-          onConnectionStateChange: (state) => {
-            // if (__DEV__) console.log("[Pusher] State:", state);
-            if (state === "DISCONNECTED") {
-              autoReconnectPusher(instance);
-            }
-          },
+          // A new connection is wanted again: drops from now on may auto-reconnect.
+          setPusherDisconnectRequested(false);
+          await instance.connect();
+          isPusherConnected = true;
+          activePusherGeneration += 1;
 
-          onError: (error) => {
-            console.error("[Pusher] Error:", error);
-          },
+          set((state) => {
+            state.pusher = instance;
+            state.pusherAcademyDomain = academyDomain;
+          });
+
+          return instance;
         });
-
-        // A new connection is wanted again: drops from now on may auto-reconnect.
-        setPusherDisconnectRequested(false);
-        await instance.connect();
-
-        set((state) => {
-          state.pusher = instance;
-          state.pusherAcademyDomain = academyDomain;
-        });
-
-        return instance;
       },
 
       subscribeChannel: async (pusher, channelName, getEventHandlers) => {
+        if (!pusher || !isPusherConnected || isPusherDisconnecting) {
+          return undefined as any;
+        }
+        const expectedGen = activePusherGeneration;
         try {
           if (!channelHandlersRegistry.has(channelName)) {
             channelHandlersRegistry.set(channelName, new Set());
@@ -397,9 +421,11 @@ const useAuthStore = create<AuthStore>()(
             },
           });
 
-          set((state) => {
-            state.channel = channel;
-          });
+          if (expectedGen === activePusherGeneration && isPusherConnected && !isPusherDisconnecting) {
+            set((state) => {
+              state.channel = channel;
+            });
+          }
 
           return channel;
         } catch (err) {
@@ -426,7 +452,9 @@ const useAuthStore = create<AuthStore>()(
 
           if (!getEventHandlers || !handlersSet || handlersSet.size === 0) {
             channelHandlersRegistry.delete(channelName);
-            await pusher.unsubscribe({ channelName });
+            if (isPusherConnected && !isPusherDisconnecting) {
+              await pusher.unsubscribe({ channelName });
+            }
           }
         } catch (err) {
           if (__DEV__) {
@@ -436,21 +464,36 @@ const useAuthStore = create<AuthStore>()(
       },
 
       disconnectPusher: async (pusher, channel) => {
-        try {
-          channelHandlersRegistry.clear();
-          if (pusher && channel?.channelName) {
-            await pusher.unsubscribe({ channelName: channel.channelName });
+        // Flip synchronously so sibling hook cleanups in the same commit skip native unsubscribe.
+        isPusherDisconnecting = true;
+        activePusherGeneration += 1;
+        setPusherDisconnectRequested(true);
+
+        return runPusherSerialized(async () => {
+          const targetPusher = pusher ?? get().pusher;
+          try {
+            if (!isPusherConnected && !get().pusher) {
+              return;
+            }
+
+            isPusherConnected = false;
+            channelHandlersRegistry.clear();
+            if (targetPusher && channel?.channelName) {
+              await targetPusher.unsubscribe({ channelName: channel.channelName });
+            }
+            if (targetPusher) {
+              await targetPusher.disconnect();
+              targetPusher.channels?.clear?.();
+            }
+          } finally {
+            isPusherDisconnecting = false;
+            set((state) => {
+              state.pusher = undefined;
+              state.pusherAcademyDomain = undefined;
+              state.channel = undefined;
+            });
           }
-          // Closed on purpose (academy switch / logout): its DISCONNECTED must not auto-reconnect.
-          setPusherDisconnectRequested(true);
-          if (pusher) await pusher.disconnect();
-        } finally {
-          set((state) => {
-            state.pusher = undefined;
-            state.pusherAcademyDomain = undefined;
-            state.channel = undefined;
-          });
-        }
+        });
       },
 
       logout: async () => {

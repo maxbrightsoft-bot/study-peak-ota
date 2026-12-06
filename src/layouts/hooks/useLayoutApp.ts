@@ -274,8 +274,8 @@ const useLayoutApp = () => {
         redirectUrlProp
       )
 
-      await revokeStaleRefreshTokenAfterSwitch(oldRefreshToken, prevDomain, prevIsLearningSpace)
       setSelectAcademy(selectedAcademy)
+      void revokeStaleRefreshTokenAfterSwitch(oldRefreshToken, prevDomain, prevIsLearningSpace)
     } catch (error) {
       toast.error(getErrorMessage(t, error))
     }
@@ -345,13 +345,6 @@ const useLayoutApp = () => {
     callback()
   }
 
-  const cleanupPusherChannels = () => {
-    if (!pusher) return;
-    const channels = Array.from(pusher.channels.values());
-
-    channels.forEach(channel => disconnectPusher(pusher, channel))
-  };
-
   useEffect(() => {
     if (pusher) {
       const { pusherAcademyDomain } = useAuthStore.getState();
@@ -366,28 +359,35 @@ const useLayoutApp = () => {
       }
       return
     }
+    let cancelled = false
     const setupPusher = async () => {
       const isLearningSpace = !!(await getDataStorage(LEARNING_SPACE)) || !!user?.isLearningSpace;
       const academyDomain = (await getDataStorage(ACADEMY_DOMAIN)) || user?.academyDomain;
       const token = await getAccessToken();
-      if (!token || (!academyDomain && !isLearningSpace)) return;
+      if (cancelled || !token || (!academyDomain && !isLearningSpace)) return;
       await initializePusher(academyDomain || "", isLearningSpace);
     };
 
     setupPusher();
 
     return () => {
-      cleanupPusherChannels();
+      cancelled = true
     };
   }, [pusher, user?.academyDomain, user?.isLearningSpace]);
+
+  useEffect(() => {
+    return () => {
+      const activePusher = useAuthStore.getState().pusher
+      if (activePusher) {
+        void disconnectPusher(activePusher, undefined)
+      }
+    }
+  }, [disconnectPusher])
 
   useFocusEffect(
     useCallback(() => {
       handleGetAcademyDetail()
       getAcademies(false)
-      return () => {
-        cleanupPusherChannels()
-      }
     }, [user?.academyDomain, user?.email])
   )
 

@@ -6,6 +6,7 @@ import { ScaledSheet } from 'react-native-size-matters'
 import { Ionicons } from '@expo/vector-icons'
 import { palette, TYPO } from '@/theme'
 import CustomCard from '@/components/Card/CustomCard'
+import useAuthStore from '@/store/useAuthStore'
 import { navigate } from '@/navigators/NavigationHelpers'
 import { Routes } from '@/navigators/RouteName'
 import { getMyWrongNoteSummaryApi } from '@/containers/MyWrongNote/apiClients'
@@ -17,12 +18,14 @@ import { MyWrongNoteSummaryResponse } from '@/containers/MyWrongNote/configs/typ
 
 const MyWrongNoteCard = () => {
   const { t } = useTranslation()
+  const academyDomain = useAuthStore((s) => s.selectedAcademy?.domain || s.user?.academyDomain)
   const [summary, setSummary] = useState<MyWrongNoteSummaryResponse | undefined>()
 
   // Feature flag off (404) or any error: the card simply does not render.
   useFocusEffect(
     useCallback(() => {
       let active = true
+      setSummary(undefined)
       getMyWrongNoteSummaryApi()
         .then(({ data }) => {
           if (active) setSummary(data)
@@ -33,7 +36,7 @@ const MyWrongNoteCard = () => {
       return () => {
         active = false
       }
-    }, [])
+    }, [academyDomain])
   )
 
   // Tick once a minute while the next deadline is inside the due-soon window (hook runs before the early return).
