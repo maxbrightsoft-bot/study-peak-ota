@@ -1,7 +1,7 @@
 {
-    "version":  "3.0.44",
-    "versionCode":  30044,
-    "downloadAndroidUrl":  "https://github.com/maxbrightsoft-bot/study-peak-ota/releases/download/ota-v3-0-44/android.zip",
-    "downloadIosUrl":  "https://github.com/maxbrightsoft-bot/study-peak-ota/releases/download/ota-v3-0-44/ios.zip",
-    "buildTime":  1796578816
+  "version": "3.0.44",
+  "versionCode": 30044,
+  "downloadAndroidUrl": "https://github.com/maxbrightsoft-bot/study-peak-ota/releases/download/ota-v3-0-44/android.zip",
+  "downloadIosUrl": "https://github.com/maxbrightsoft-bot/study-peak-ota/releases/download/ota-v3-0-44/ios.zip",
+  "buildTime": 1796579661
 }
