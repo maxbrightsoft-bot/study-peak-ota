@@ -1,5 +1,10 @@
-import React from 'react'
-import { View, Text, Platform } from 'react-native'
+import React, { useCallback } from 'react'
+import { View, Text, Platform, TouchableOpacity } from 'react-native'
+import { useFocusEffect, useNavigation } from '@react-navigation/native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { Ionicons } from '@expo/vector-icons'
+import { Routes } from '@/navigators/RouteName'
+import { dropGuestStateUnlessLeft } from '@/containers/GuestExam/utils/guestNavigation'
 import { palette, TYPO } from '@/theme'
 import GoogleLoginButton from '../components/GoogleLoginButton'
 import LogoEN from '@/assets/icons/with-slogan_full-logo_eng.svg'
@@ -10,18 +15,42 @@ import { AppleButton } from '@invertase/react-native-apple-authentication';
 import useLogin from '../hooks/useLogin'
 import LoginAccountButton from '../components/LoginAccountButton'
 import LoginAccountDialog from '../components/LoginAccountDialog'
+import LoginTextButton from '../components/LoginTextButton'
+import { LoginAccountMode } from '../configs/types'
 import { useTranslation } from 'react-i18next'
 import { ScaledSheet } from 'react-native-size-matters'
-// import PhoneNumberLoginButton from '../components/PhoneNumberLoginButton'
 
 const Login = () => {
   const { t } = useTranslation()
   const { language } = useAuthStore()
-  const { loginWithGoogle, onAppleButtonPress, openLoginAccountDialog, handleOpenLoginAccountDialog, handleCloseLoginAccountDialog } = useLogin()
+  const { loginWithGoogle, onAppleButtonPress, openLoginAccountDialog, loginAccountMode, handleOpenLoginAccountDialog, handleCloseLoginAccountDialog } = useLogin()
+
+  const navigation = useNavigation<any>()
+  const insets = useSafeAreaInsets()
+
+  // Back on the login screen: no guest token, answer backup or guest Pusher connection may survive,
+  // except the backups of the attempt this device can still resume.
+  useFocusEffect(
+    useCallback(() => {
+      let isActive = true
+      dropGuestStateUnlessLeft(() => isActive).catch(() => {})
+      return () => {
+        isActive = false
+      }
+    }, [])
+  )
 
   const isEnglish = language?.code === Language.en;
   return (
     <View style={styles.container}>
+      <TouchableOpacity
+        style={[styles.takeExam, { top: insets.top + 12 }]}
+        onPress={() => navigation.navigate(Routes.UnAuth.GuestCode)}
+        accessibilityRole="button"
+      >
+        <Ionicons name="create-outline" size={18} color={palette.main[600]} />
+        <Text style={styles.takeExamText}>{t('take_exam')}</Text>
+      </TouchableOpacity>
       <View style={styles.content}>
         {isEnglish ? <LogoEN style={styles.logo} /> : <LogoKO style={styles.logo} />}
         <View style={styles.text1}>
@@ -41,11 +70,22 @@ const Login = () => {
             onPress={onAppleButtonPress}
           />}
           <GoogleLoginButton loginWithGoogle={loginWithGoogle} />
-          <LoginAccountButton title={t('login_with_email')} onPress={handleOpenLoginAccountDialog} />
-          {/* <PhoneNumberLoginButton /> */}
+          <LoginAccountButton
+            title={t('sign_in_with_password')}
+            onPress={() => handleOpenLoginAccountDialog(LoginAccountMode.Login)}
+          />
         </View>
+        <LoginTextButton
+          prefix={t('no_account_yet')}
+          title={t('sign_up_now')}
+          onPress={() => handleOpenLoginAccountDialog(LoginAccountMode.Register)}
+        />
       </View>
-      <LoginAccountDialog visible={openLoginAccountDialog} onOpen={handleOpenLoginAccountDialog} onClose={handleCloseLoginAccountDialog} />
+      <LoginAccountDialog
+        visible={openLoginAccountDialog}
+        mode={loginAccountMode}
+        onOpen={() => handleOpenLoginAccountDialog(LoginAccountMode.Login)}
+        onClose={handleCloseLoginAccountDialog} />
     </View>
   )
 }
@@ -89,6 +129,25 @@ const styles = ScaledSheet.create({
     lineHeight: '23@ms',
     marginBottom: '100@ms',
     paddingHorizontal: '45@ms'
+  },
+  takeExam: {
+    position: 'absolute',
+    left: '16@ms',
+    zIndex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: '6@ms',
+    paddingHorizontal: '14@ms',
+    paddingVertical: '8@ms',
+    borderRadius: '20@ms',
+    borderWidth: 1,
+    borderColor: palette.main[300],
+    backgroundColor: palette.main[50]
+  },
+  takeExamText: {
+    fontSize: '14@ms',
+    fontWeight: '600',
+    color: palette.main[600]
   },
   highlight: {
     color: palette.main[500],

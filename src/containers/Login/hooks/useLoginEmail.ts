@@ -6,7 +6,8 @@ import { LoginEmailRequest } from '@/utils/types';
 import { apiLoginEmail } from '../apiClients/accountService';
 import useLogin from './useLogin';
 import { useState } from 'react';
-import { ACADEMY_DOMAIN, PASSWORD_POLICY } from '@/utils/constants';
+import { ACADEMY_DOMAIN } from '@/utils/constants';
+import { isValidPassword } from '@/utils/helpers/password';
 import { getDataStorage } from '@/utils/storage';
 import useAuthStore from '@/store/useAuthStore';
 
@@ -21,8 +22,13 @@ const useLoginEmail = () => {
 
   const validationSchema = Yup.object().shape({
     email: Yup.string()
-      .email(t('invalid_email_address'))
-      .required(t('email_required')),
+      .trim()
+      .required(t('email_required'))
+      .test(
+        'email-or-username',
+        t('invalid_email_address'),
+        (value) => !value || !value.includes('@') || Yup.string().email().isValidSync(value.trim())
+      ),
     password: Yup.string()
       .required(t('password_required')),
   });
@@ -36,7 +42,7 @@ const useLoginEmail = () => {
     onSubmit: async (values) => {
       const isKeepMeLoggedIn = true;
       const loginData: LoginEmailRequest = {
-        email: values.email,
+        email: values.email.trim(),
         password: values.password,
         role: Role.Student,
         isKeepMeLoggedIn,
@@ -46,8 +52,8 @@ const useLoginEmail = () => {
         const response = await apiLoginEmail(loginData, !academyDomain, academyDomain);
         return response.data;
       }, false);
-      // Check password policy after login (password is still in form values)
-      setWeakPassword(!PASSWORD_POLICY.test(values.password))
+      // Check password policy after login (password is still in form values): at least 8 characters.
+      setWeakPassword(!isValidPassword(values.password))
     },
   });
 

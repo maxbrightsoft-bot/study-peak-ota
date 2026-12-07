@@ -7,6 +7,14 @@ export const REFRESH_TOKEN = 'REFRESH_TOKEN'
 export const DEMO_MODE_STORAGE_KEY = 'DEMO_MODE'
 export const DEMO_SESSION_BACKUP_STORAGE_KEY = 'DEMO_SESSION_BACKUP'
 export const SESSION_DEVICE_ID = 'SESSION_DEVICE_ID'
+/** Guest exam AsyncStorage keys. The guest session itself (with its token) is memory-only; SESSION_KEY is only swept for older builds. */
+export const GUEST_SESSION_KEY = 'TS_GUEST_SESSION'
+export const GUEST_ACADEMY_KEY = 'TS_GUEST_ACADEMY'
+/** Persistent per-device key (survives guest cleanup) and the pointer to the exam in progress. */
+export const GUEST_DEVICE_KEY = 'TS_GUEST_DEVICE_KEY'
+export const GUEST_RESUME_KEY = 'TS_GUEST_RESUME'
+/** Guest `end` calls that failed offline (Back): retried by the app flusher until done, 401/404 or the token's expiry. Holds tokens: never log it. */
+export const GUEST_PENDING_END_KEY = 'TS_GUEST_PENDING_END'
 export const LanguageHeaders = "Accept-Language"
 export const ACADEMY_DOMAIN = "ACADEMY_DOMAIN"
 export const LEARNING_SPACE = "LEARNING_SPACE"
@@ -35,8 +43,6 @@ export const STORE_UPDATE_REQUIRED = "STORE_UPDATE_REQUIRED"
 export const OTA_UPDATE_REQUIRED = "OTA_UPDATE_REQUIRED"
 export const UPDATE_REQUIRED = "UPDATE_REQUIRED"
 
-export const PASSWORD_POLICY = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/
-
 
 export const PUSHER_CONFIG = {
   cluster: process.env.EXPO_PUBLIC_PUSHER_CONFIG_CLUSTER || "",
@@ -44,6 +50,8 @@ export const PUSHER_CONFIG = {
 }
 export const OTA_URL = process.env.EXPO_PUBLIC_OTA_URL || ""
 export const BASE_URL = process.env.EXPO_PUBLIC_BASE_URL || ''
+// Guest code screen: academy id to preselect when nothing else picks one (parsed by `parseAcademyId`).
+export const GUEST_DEFAULT_ACADEMY_ID = process.env.EXPO_PUBLIC_GUEST_DEFAULT_ACADEMY_ID || ''
 export const SUPER_ADMIN_BASE_URL =
   process.env.EXPO_PUBLIC_SUPER_ADMIN_BASE_URL || ""
 export const SOCKET_URL = process.env.EXPO_PUBLIC_SOCKET_URL || ""

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { forgotPasswordApi, resetPasswordApi, verifyResetPasswordOtpApi } from '../apiClients/accountService';
 import { getErrorMessage, toast } from '@/utils/helpers';
 import useAuthStore from '@/store/useAuthStore';
-import { PASSWORD_POLICY } from '@/utils/constants';
+import { newPasswordSchema } from '@/utils/helpers/password';
 
 export type ForgotPasswordStep = 'email' | 'verify_otp' | 'reset';
 
@@ -39,9 +39,7 @@ const useForgotPassword = ({ onOpenLoginAccountDialog, onClose }: Props) => {
   });
 
   const resetValidationSchema = Yup.object().shape({
-    newPassword: Yup.string()
-      .matches(PASSWORD_POLICY, t('password_policy_violation'))
-      .required(t('new_password_required')),
+    newPassword: newPasswordSchema(t),
     confirmPassword: Yup.string()
       .oneOf([Yup.ref('newPassword')], t('passwords_do_not_match'))
       .required(t('confirm_password_required')),

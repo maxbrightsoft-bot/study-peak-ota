@@ -44,7 +44,7 @@ const useCountDownTimer = (props: Props) => {
         onFinish,
     } = props;
 
-    const { getServerNow, synced } = useServerTime();
+    const { getServerNow, synced, syncAttempted } = useServerTime();
     const [remainTime, setRemainTime] = useState<number>();
     const countdownTimeoutRef = useRef<number | null>(null);
     const isFinishedRef = useRef(false);
@@ -76,12 +76,19 @@ const useCountDownTimer = (props: Props) => {
     }, []);
 
     useEffect(() => {
+        const isCounting = (status === ExamStatus.InProgress || status === ExamStatus.Paused) && !!startTime && !!duration;
+        if (!isCounting) {
+            // The exam screen stays mounted: a stale 0 would make the next run's 0 a no-op and never start the status check.
+            isFinishedRef.current = false;
+            setRemainTime(undefined);
+            return;
+        }
         if (!isFocused || appState !== 'active') return;
-        if (status !== ExamStatus.InProgress && status !== ExamStatus.Paused) return;
-        if (!startTime || !duration || !isRunning) return;
+        if (!isRunning) return;
         if (isTickingRef.current) return;
 
-        if (!synced) return;
+        // Wait for the first server-time sync; if it failed, run on the device clock rather than show 00:00 forever.
+        if (!synced && !syncAttempted) return;
 
         isTickingRef.current = true;
         isFinishedRef.current = false;
@@ -136,6 +143,7 @@ const useCountDownTimer = (props: Props) => {
         status,
         isRunning,
         synced,
+        syncAttempted,
         diffFromNowMs,
         lastPausedAt,
         lastPausedTime,

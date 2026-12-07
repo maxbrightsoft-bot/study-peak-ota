@@ -3,6 +3,7 @@ import { View, Text, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useTranslation } from 'react-i18next'
 import { palette, TYPO } from '@/theme'
+import { isValidPassword } from '@/utils/helpers/password'
 
 interface PasswordRequirementsProps {
   password?: string
@@ -17,24 +18,9 @@ const PasswordRequirements: React.FC<PasswordRequirementsProps> = ({
 
   const rules = [
     {
-      key: 'uppercase',
-      label: t('password_rule_uppercase'),
-      valid: /[A-Z]/.test(password)
-    },
-    {
-      key: 'lowercase',
-      label: t('password_rule_lowercase'),
-      valid: /[a-z]/.test(password)
-    },
-    {
-      key: 'number',
-      label: t('password_rule_number'),
-      valid: /\d/.test(password)
-    },
-    {
       key: 'length',
       label: t('password_rule_length'),
-      valid: password.length >= 8
+      valid: isValidPassword(password)
     }
   ]
 

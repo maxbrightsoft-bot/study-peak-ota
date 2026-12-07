@@ -19,9 +19,14 @@ import { getDataStorage, removeDataStorage, setDataStorage } from "@/utils/stora
 import useServerTime from "@/hooks/useServerTime";
 import { logError } from "@/utils/helpers/crashlyticsLogger";
 import { useActivityTracking } from "@/hooks/useActivityTracking";
+import { examBackupKeys } from "../config/backupKeys";
+import { classifyAnswerOutcome, isExamPausedOutcome, markBackupKeyActive, settleBackup, waitForBackupFlight } from "@/utils/helpers/answerBackup";
+
+/** Bounds the backup re-send before a manual finish: offline, the backup simply stays for the app flusher. */
+const FINISH_FLUSH_TIMEOUT_MS = 5000;
+/** An answer tap is sent after this pause, so quick changes go out as one request. */
+export const ANSWER_SEND_DEBOUNCE_MS = 500;
 const DATE_TIME_FORMAT = "YYYY-MM-DDTHH:mm:ss.SSSZ"
-const rollBackQuestionList = "rb";
-const recoverQuestionList = "rc";
 
 interface ScheduledAnswerCall {
   body: StudentAnswerRequest;
@@ -43,6 +48,14 @@ interface Props {
   handleExamEnded?: () => void;
   handleUpdateSlider?: (questionId: number) => void;
   handleNextQuestion: (isError?: boolean) => void
+  /** Guest exam: no signed-in user/academy; its recovery keys are scoped by the child (guestBackupScope). */
+  isGuest?: boolean
+  /** The guest session's backupScope (undefined: the bare exam code, older sessions). */
+  guestBackupScope?: string
+  /** Guest: the academy of the attempt, stored in the backup so it can be delivered without a token. */
+  guestAcademy?: { domain: string; isLearningSpace: boolean }
+  /** A send was refused because the exam is paused: the screen may have missed the pause (offline) and should re-read it. */
+  onExamPaused?: () => void
 }
 const useExamSolving = (props: Props) => {
   const {
@@ -57,7 +70,11 @@ const useExamSolving = (props: Props) => {
     updateQuestionList,
     handleExamEnded,
     handleUpdateSlider,
-    handleNextQuestion
+    handleNextQuestion,
+    isGuest = false,
+    guestBackupScope,
+    guestAcademy,
+    onExamPaused
   } = props;
   const isAutoNextQuestion = useAppStore(state => state.isAutoNextQuestion);
   const { getServerNow } = useServerTime();
@@ -91,17 +108,16 @@ const useExamSolving = (props: Props) => {
     examRef.current = exam;
   }, [exam]);
 
-  const recoverKey = useMemo(() => {
-    if (!academyDomain || !userId || !examCode || !academyId) return undefined;
-    return `${recoverQuestionList}.${academyId}.${examCode}.${userId}`;
-  }, [academyDomain, academyId, examCode, userId]);
-
-  const rollbackKey = useMemo(() => {
-    if (!academyDomain || !userId || !examCode || !academyId) return undefined;
-    return `${rollBackQuestionList}.${academyId}.${examCode}.${userId}`;
-  }, [academyDomain, academyId, examCode, userId]);
+  // Guest keys use their own prefixes and the guest session's scope (see examBackupKeys).
+  const { recoverKey, rollbackKey } = useMemo(
+    () => examBackupKeys({ examCode, isGuest, guestBackupScope, academyDomain, academyId, userId }),
+    [academyDomain, academyId, examCode, userId, isGuest, guestBackupScope]
+  );
 
   const latestScheduledCall = useRef<ScheduledAnswerCall | null>(null);
+
+  // While this screen is open it sends its own backup: the app flusher leaves the key alone.
+  useEffect(() => (recoverKey ? markBackupKeyActive(recoverKey) : undefined), [recoverKey]);
 
   const getDiffTime = (exam: ExamSessionResponse, now: string, totalRunningTime: number) => {
     const prevRunningTime = runningTimeRef.current ?? exam.runningTime ?? 0;
@@ -130,6 +146,8 @@ const useExamSolving = (props: Props) => {
     let error: any = null;
     const serverNow = getServerNow();
     try {
+      // A background send of this backup (started before the screen opened) finishes first: no double send.
+      if (recoverKey) await waitForBackupFlight(recoverKey);
       res = await answerQuestionExam(examCode, body);
       res = res.data;
       const examResponse = res?.data;
@@ -175,8 +193,13 @@ const useExamSolving = (props: Props) => {
           toast.error(getErrorMessage(t, error));
         }
       }
-      if (res?.status === 0)
-        await removeDataStorage(`${recoverKey}`);
+      // The backup goes only after the server confirmed this same content (a newer write is kept); a final
+      // refusal (status 0, 404/410/420) is marked rejected; anything temporary keeps it for the app flusher.
+      if (recoverKey) {
+        const outcome = error ? classifyAnswerOutcome(undefined, error) : classifyAnswerOutcome(res ? { data: res } : undefined);
+        await settleBackup(recoverKey, body.lastAnswerTime, outcome);
+      }
+      if (isExamPausedOutcome(res ? { data: res } : undefined, error)) onExamPaused?.();
       await removeDataStorage(`${rollbackKey}`);
       callback?.();
       isCallingApi.current = false;
@@ -198,7 +221,18 @@ const useExamSolving = (props: Props) => {
       JSON.stringify({
         lastAnswerTime: lastAnswerTimeNum,
         runningTime,
-        questions
+        questions,
+        // Device time of this write: the 30-day sweep compares it with the device clock.
+        writtenAt: Date.now(),
+        // A guest backup carries its attempt, so it can be delivered without a token (late-answers).
+        ...(isGuest
+          ? {
+            studentExamSessionId: exam.studentExamSessionId,
+            code: examCode,
+            domain: guestAcademy?.domain ?? '',
+            isLearningSpace: !!guestAcademy?.isLearningSpace
+          }
+          : {})
       })
     );
 
@@ -214,7 +248,8 @@ const useExamSolving = (props: Props) => {
     runningTime: number,
     skipAutoNext?: boolean,
     callback?: Function,
-    questionId?: number
+    questionId?: number,
+    yieldToNewerAnswer = false
   ) => {
     if ((!examId && !callback) || !rollbackKey) return;
     const serverNow = getServerNow();
@@ -227,6 +262,12 @@ const useExamSolving = (props: Props) => {
         questions: questionList
       })
     );
+    // The student answered while this resend was reading the (now older) backup: their scheduled send carries the
+    // newer content, so this one neither replaces it on screen nor cancels it.
+    if (yieldToNewerAnswer && latestScheduledCall.current) {
+      callback?.();
+      return;
+    }
     if (ltAnswerTime.current && (diffFromNow(lastAnswerTime, serverNow, ltAnswerTime.current) || 0) > 0)
       ltAnswerTime.current = lastAnswerTime;
     updateQuestionList?.(arrQuestionNew);
@@ -294,7 +335,7 @@ const useExamSolving = (props: Props) => {
             updateAnswers(body, lastAnswerTime, undefined, skipAutoNext);
           }
         },
-        500
+        ANSWER_SEND_DEBOUNCE_MS
       );
     }
   };
@@ -597,7 +638,9 @@ const useExamSolving = (props: Props) => {
 
   const handleRecoverExamAnswer = async (
     recoverKey: string,
-    callback?: Function
+    callback?: Function,
+    skipAutoNext = false,
+    yieldToNewerAnswer = false
   ) => {
     const currentExam = examRef.current;
     if (!currentExam) return
@@ -616,7 +659,8 @@ const useExamSolving = (props: Props) => {
 
     if (
       !!data &&
-      data.questions.length &&
+      !data.rejected &&
+      data.questions?.length &&
       data.lastAnswerTime &&
       currentLastAnswerTime < data.lastAnswerTime
     ) {
@@ -628,14 +672,20 @@ const useExamSolving = (props: Props) => {
         lastAnswerTime,
         data.lastAnswerTime,
         data.runningTime || 0,
-        false,
-        callback
+        skipAutoNext,
+        callback,
+        undefined,
+        yieldToNewerAnswer
       );
     } else {
+      // The server already holds this content or newer: the backup is delivered (removed only if unchanged).
+      if (data && !data.rejected && data.lastAnswerTime && currentLastAnswerTime >= data.lastAnswerTime)
+        await settleBackup(recoverKey, data.lastAnswerTime, 'delivered');
       callback?.();
     }
   };
 
+  /** Discards this attempt's backups on purpose: only for a restart, whose old answers must never be replayed. */
   const handleClearStorage = async () => {
     recoverKey && await removeDataStorage(recoverKey);
     rollbackKey && await removeDataStorage(rollbackKey);
@@ -648,8 +698,9 @@ const useExamSolving = (props: Props) => {
       return;
     }
     try {
+      // The recover backup itself goes only after a confirmed save (updateAnswers / settleBackup).
       await handleRecoverExamAnswer(recoverKey, () => {
-        handleClearStorage()
+        rollbackKey && removeDataStorage(rollbackKey)
       })
     } catch (e: any) {
       console.log({ error: e.message });
@@ -659,9 +710,10 @@ const useExamSolving = (props: Props) => {
 
   useEffect(() => {
     if (!recoverKey || !examId) return;
+    // Time-up / end: the last backup was just re-sent (if newer than the server's); it is removed only when that
+    // send was confirmed, otherwise it stays for the app flusher (late-answers for a guest).
     const endExam = async () => {
       if (isEnding) {
-        await removeDataStorage(recoverKey);
         handleExamEnded?.();
       }
     };
@@ -688,6 +740,20 @@ const useExamSolving = (props: Props) => {
       unsubscribe?.();
     };
   }, [isProgressing, recoverKey]);
+
+  // A 423 (paused) leaves the backup waiting: resend it as soon as the teacher resumes.
+  // Same edge as the web exam screen (touchstudyfe TouchStudy.Student useExamSolving): change both together.
+  const isPaused = exam?.status === ExamStatus.Paused || exam?.lateStatus === ExamStatus.Paused;
+  const wasPausedRef = useRef(isPaused);
+  useEffect(() => {
+    const resumed = wasPausedRef.current && !isPaused;
+    wasPausedRef.current = isPaused;
+    // A callback sends at once (no debounce, no error toast); skipAutoNext keeps the student's question; a newer
+    // answer tapped meanwhile wins. The values read here are this render's.
+    if (resumed && isProgressing && !isEnding && recoverKey) handleRecoverExamAnswer(recoverKey, () => {}, true, true);
+    // Deliberately only on the paused edge: handleRecoverExamAnswer is recreated every render and must not
+    // trigger a send on its own.
+  }, [isPaused]);
 
   const handleResetExamSolving = useCallback(() => {
     Object.values(apiTimeouts.current).forEach((timeout: any) => clearTimeout(timeout));
@@ -725,7 +791,30 @@ const useExamSolving = (props: Props) => {
     }
   }, [rollbackKey]);
 
+  /**
+   * Before a manual finish: sends what is scheduled, then re-sends the backup if the server is behind it (e.g. answers
+   * made offline). Bounded; offline the backup simply stays for the app flusher. Never throws.
+   */
+  const flushAllAnswers = async () => {
+    try {
+      await flushPendingAnswers();
+      if (!recoverKey) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const resend = new Promise<void>(resolve => {
+        handleRecoverExamAnswer(recoverKey, resolve, true).catch(() => resolve());
+      });
+      const timeout = new Promise<void>(resolve => {
+        timer = setTimeout(resolve, FINISH_FLUSH_TIMEOUT_MS);
+      });
+      await Promise.race([resend, timeout]);
+      clearTimeout(timer);
+    } catch {
+      // The backup stays.
+    }
+  };
+
   return {
+    flushAllAnswers,
     recoverExamCode,
     recoverKey,
     updateQuestionAnswer,

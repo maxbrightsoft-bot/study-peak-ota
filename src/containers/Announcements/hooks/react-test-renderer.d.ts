@@ -3,7 +3,7 @@
 declare module 'react-test-renderer' {
   import type { ReactElement } from 'react'
 
-  export type ReactTestRenderer = { unmount: () => void }
+  export type ReactTestRenderer = { unmount: () => void; update: (element: ReactElement) => void }
   export function create(element: ReactElement): ReactTestRenderer
   export function act(callback: () => void): void
 }
