@@ -23,15 +23,22 @@ import ArrowRight from '@/assets/iconJSX/arrowRight'
 import SelectAnswerSheet from './components/SelectAnswerSheet'
 import InfoExamCode from './components/InfoExamCode'
 import TextTooltip from '@/components/Tooltip/TextTooltip'
+import { shouldShowAttemptNumber } from './config/attempt'
+import { GuestSession } from '@/containers/GuestExam/utils/guestSession'
 
 type Props = {
   examCode: string
   reqTime?: any
+  /** Runs the exam on a guest token (see useExam). */
+  guest?: GuestSession
+  onGuestExamEnded?: () => void
+  onGuestExit?: () => void
 }
 
-const DoExam = ({ examCode, reqTime }: Props) => {
+const DoExam = ({ examCode, reqTime, guest, onGuestExamEnded, onGuestExit }: Props) => {
   const {
     t,
+    isGuest,
     exam,
     isEnding,
     endExam,
@@ -87,7 +94,7 @@ const DoExam = ({ examCode, reqTime }: Props) => {
     handleInteractionWhilePaused,
     handleConfirmResume,
     handleCancelResume
-  } = useExam({ examCode, reqTime })
+  } = useExam({ examCode, reqTime, guest, onGuestExamEnded, onGuestExit })
 
   const currentQuestion = useMemo(
     () => questionList.find((q) => q.id === currentQuestionId),
@@ -130,7 +137,13 @@ const DoExam = ({ examCode, reqTime }: Props) => {
 
   const insets = useSafeAreaInsets()
 
-  if (isNotFoundExam) return <NotFoundExam title={t('the_exam_code_you_are_looking_for_was_not_found')} />
+  if (isNotFoundExam)
+    return (
+      <NotFoundExam
+        title={t('the_exam_code_you_are_looking_for_was_not_found')}
+        onGoBack={isGuest ? onGuestExit : undefined}
+      />
+    )
 
   return (
     <View style={styles.container}>
@@ -178,8 +191,10 @@ const DoExam = ({ examCode, reqTime }: Props) => {
               t={t}
               status={exam?.isLate ? exam?.lateStatus : exam?.status}
               onTogglePauseResume={exam?.isLate ? handlePauseAndResumeExam : undefined}
-              onOpenConfirmDialog={exam?.isLate ? handleOpenConfirmDialog : undefined}
-              onSolveItLater={exam?.isLate && !isLoadingQuestions && !isAllQuestionsAnswered(questionList) ? handleOpenUnsolvedLeaveDialog : undefined}
+              // Guests keep pause/resume and "solve it later" on their own late attempt; restart is student-only.
+              onOpenConfirmDialog={exam?.isLate && !isGuest ? handleOpenConfirmDialog : undefined}
+              // A guest has no account to come back to: no "Solve it later".
+              onSolveItLater={exam?.isLate && !isGuest && !isLoadingQuestions && !isAllQuestionsAnswered(questionList) ? handleOpenUnsolvedLeaveDialog : undefined}
               onEndExam={!isLoadingQuestions && isAllQuestionsAnswered(questionList) ? handleOpenFinishConfirmDialog : undefined}
               keys={{
                 pause: 'pause_exam',
@@ -264,7 +279,7 @@ const DoExam = ({ examCode, reqTime }: Props) => {
                     containerStyle={{ flexShrink: 1 }}
                   />
                 </View>
-                {(exam?.totalStudentAttemptNumber || 0) > 1 && (
+                {shouldShowAttemptNumber(exam?.totalStudentAttemptNumber) && (
                   <View
                     style={[
                       styles.attemptBadge,
@@ -544,7 +559,7 @@ const DoExam = ({ examCode, reqTime }: Props) => {
             disabled={disabled}
           />
         )}
-        {liveResultDialog && (
+        {!isGuest && liveResultDialog && (
           <LiveResultDialog
             open={liveResultDialog}
             examCode={examCode}
@@ -557,7 +572,7 @@ const DoExam = ({ examCode, reqTime }: Props) => {
             handleDetailExamResult={handleDetailExamResult}
           />
         )}
-        {openResultDialog && (
+        {!isGuest && openResultDialog && (
           <ExamResult
             onClose={handleExamEnd}
             examCode={examCode}

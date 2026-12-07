@@ -22,6 +22,9 @@ import TutorialScreen from '@/screens/Tutorial'
 import { toast } from '@/utils/helpers'
 import i18next from 'i18next'
 import { isDemoMode } from '@/demoData/mockInterceptor'
+import { removeLegacyGuestSession } from '@/containers/GuestExam/utils/guestSession'
+import { startOfflineSyncListener } from '@/services/offlineSync'
+import { TRUSTED_WEB_HOSTS } from '@/utils/constants/trustedHosts'
 
 const Stack = createNativeStackNavigator()
 
@@ -35,9 +38,7 @@ const linking: any = {
   prefixes: [
     'com.max.britghtsoft.touchstudymobile://',
     'exp+touch-study-mobile://',
-    'https://rsglhbbr-8080.asse.devtunnels.ms',
-    'https://student.studypeak.io',
-    'https://student-studypeak.brightsoftsolution.com'
+    ...TRUSTED_WEB_HOSTS.map(host => `https://${host}`)
   ],
   config: {
     screens: {
@@ -177,7 +178,11 @@ const RootNavigation: React.FC = () => {
   useEffect(() => {
     setLoading(false)
     isDemoMode().then(setIsDemoMode)
+    removeLegacyGuestSession()
   }, [])
+
+  // App-level flusher (also with nobody signed in): offline answers of students and guests, queued guest revokes.
+  useEffect(() => startOfflineSyncListener(), [])
 
   useEffect(() => {
     if (user?.id) {

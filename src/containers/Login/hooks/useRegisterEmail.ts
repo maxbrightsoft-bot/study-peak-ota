@@ -7,11 +7,14 @@ import { registerAccountApi } from '@/services/api/authService'
 import useAuthStore from '@/store/useAuthStore'
 import { getErrorMessage, toast } from '@/utils/helpers'
 import { LoginAccountMode } from '../configs/types'
+import { isValidUsername, normalizeUsername } from '@/utils/helpers/usernameRules'
+import { newPasswordSchema } from '@/utils/helpers/password'
 
 type RegisterValues = {
   email: string
   password: string
   confirmPassword: string
+  userName: string
   fullName: string
   phoneNumber: string
   parentName: string
@@ -29,6 +32,7 @@ export const formatRegisterPayload = (values: any) => {
   return {
     ...data,
     email: data.email?.trim(),
+    userName: normalizeUsername(data.userName),
     fullName: data.fullName?.trim(),
     phoneNumber: data.phoneNumber?.trim()?.replace(/\D/g, ''),
     parentName: data.parentName?.trim() || null,
@@ -39,6 +43,30 @@ export const formatRegisterPayload = (values: any) => {
     grade: data.grade ? Number(data.grade) : null,
     major: data.major?.trim() || null,
   }
+}
+
+const USERNAME_TAKEN_MARKERS = [
+  'usernametaken',
+  'this username is already taken',
+  '이미 사용 중인 아이디',
+  'tên đăng nhập này đã được sử dụng',
+]
+
+const getErrorText = (error: any): string => {
+  const data = error?.response?.data
+  return (
+    (typeof data?.title === 'string' ? data.title : '') ||
+    (typeof data?.message === 'string' ? data.message : '')
+  )
+}
+
+export const getRegisterErrorField = (error: any): 'email' | 'userName' | undefined => {
+  const text = getErrorText(error)
+  if (!text) return undefined
+  const lower = text.toLowerCase()
+  if (USERNAME_TAKEN_MARKERS.some((m) => lower.includes(m))) return 'userName'
+  if (text.includes('이미 존재') || lower.includes('already exist')) return 'email'
+  return undefined
 }
 
 export const getRegisterErrorMessage = (t: any, error: any): string => {
@@ -66,20 +94,13 @@ export const getRegisterErrorMessage = (t: any, error: any): string => {
     }
   }
 
-  const title =
-    (typeof data?.title === 'string' ? data.title : '') ||
-    (typeof data?.message === 'string' ? data.message : '')
+  const field = getRegisterErrorField(error)
+  if (field === 'userName') return t('username_taken')
+  if (field === 'email') return t('duplicate_email')
 
-  if (title) {
-    if (title.includes('이미 존재') || title.toLowerCase().includes('already exist')) {
-      return t('duplicate_email')
-    }
-    if (title.includes('전화번호') || title.toLowerCase().includes('phone number')) {
-      return t('phone_number_is_not_valid')
-    }
-    if (title.includes('실패 생성') || title.toLowerCase().includes('create user fail')) {
-      return t('password_must_contain_special_char')
-    }
+  const title = getErrorText(error)
+  if (title && (title.includes('전화번호') || title.toLowerCase().includes('phone number'))) {
+    return t('phone_number_is_not_valid')
   }
 
   return getErrorMessage(t, error, t('an_unexpected_error_has_occurred'))
@@ -106,13 +127,7 @@ const useRegisterEmail = ({
       .email(t('invalid_email'))
       .required(t('email_required')),
 
-    password: Yup.string()
-      .min(6, t('password_min_length'))
-      .matches(/[a-z]/, t('password_rule_lowercase'))
-      .matches(/[A-Z]/, t('password_rule_uppercase'))
-      .matches(/[0-9]/, t('password_must_contain_number'))
-      .matches(/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/, t('password_must_contain_special_char'))
-      .required(t('new_password_required')),
+    password: newPasswordSchema(t),
 
     confirmPassword: Yup.string()
       .oneOf([Yup.ref('password')], t('password_not_match'))
@@ -123,6 +138,12 @@ const useRegisterEmail = ({
     phoneNumber: Yup.string()
       .matches(/^[0-9]{9,11}$/, t('phone_number_is_not_valid'))
       .required(t('phone_number_is_required')),
+
+    userName: Yup.string()
+      .trim()
+      .required(t('username_required'))
+      .test('username-format', t('username_invalid'), (value) => !!value && isValidUsername(value)),
+
   })
 
   const formik = useFormik<RegisterValues>({
@@ -130,6 +151,7 @@ const useRegisterEmail = ({
       email: '',
       password: '',
       confirmPassword: '',
+      userName: '',
       fullName: '',
       phoneNumber: '',
       parentName: '',
@@ -159,14 +181,10 @@ const useRegisterEmail = ({
         setApiError(errorMsg)
         toast.error(errorMsg)
 
-        const title = (error?.response?.data?.title as string) || ''
-        if (
-          title.includes('이미 존재') ||
-          title.toLowerCase().includes('already exist') ||
-          errorMsg === t('duplicate_email')
-        ) {
-          formik.setFieldError('email', errorMsg)
-          formik.setFieldTouched('email', true, false)
+        const errorField = getRegisterErrorField(error)
+        if (errorField) {
+          formik.setFieldError(errorField, errorMsg)
+          formik.setFieldTouched(errorField, true, false)
           setRegisterStep(1)
         }
       } finally {
@@ -197,7 +215,7 @@ const useRegisterEmail = ({
   }
 
   const stepFields: Record<number, (keyof RegisterValues)[]> = {
-    1: ['email', 'password', 'confirmPassword'],
+    1: ['email', 'userName', 'password', 'confirmPassword'],
     2: ['fullName', 'phoneNumber', 'schoolName'],
     3: ['parentName', 'parentPhoneNumber'],
     4: ['grade', 'major'],

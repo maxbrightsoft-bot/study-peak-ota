@@ -12,7 +12,8 @@ type Props = {
   status?: ExamStatus | null
   isOnlyRestart?: boolean
   onTogglePauseResume: (status: ExamStatus) => void
-  onOpenConfirmDialog: () => void
+  /** Restart; the restart item is hidden when it is not given (guests). */
+  onOpenConfirmDialog?: () => void
   onSolveItLater?: () => void
   onEndExam?: () => void
   keys?: {
@@ -93,7 +94,7 @@ const FloatingActionButton: React.FC<Props> = ({
   }
 
   const handleRestart = () => {
-    onOpenConfirmDialog()
+    onOpenConfirmDialog?.()
     toggleMenu()
   }
 

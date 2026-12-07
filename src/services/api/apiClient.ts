@@ -26,6 +26,39 @@ import useAuthStore from '@/store/useAuthStore';
 import useAppStore, { waitForAppStoreHydration } from '@/store/useAppStore';
 import { applyMockAdapter } from '@/demoData/mockInterceptor';
 import { trackErrorStandalone } from '@/hooks/useActivityTracking';
+import { getGuestAcademyHeaders, getGuestSession, GuestSession, isGuestAcademyOnlyRoute, isGuestTokenRoute } from '@/containers/GuestExam/utils/guestSession';
+import { expireGuestSession } from '@/containers/GuestExam/utils/guestNavigation';
+import { isOwnApiUrl, isSessionSwitching, shouldExpireGuestOn401 } from './sessionGuard';
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** Public guest route: never send Authorization; the caller sets the academy headers. */
+    guestPublic?: boolean
+    /** Guest session to use instead of the active one (a call made right before the session is cleared). */
+    guestSession?: GuestSession
+    /** A 401 on this guest call must not end the guest flow (e.g. the final `end` call). */
+    guestIgnoreUnauthorized?: boolean
+    /** Set by the interceptor when the request runs on the guest token. */
+    isGuestRequest?: boolean
+  }
+}
+
+/** The guest session for this request, if any: only with nobody signed in, and only on the guest-token routes. */
+const resolveGuestSession = (config: { guestPublic?: boolean; guestSession?: GuestSession; url?: string }) => {
+  if (config.guestPublic) return undefined
+  const session = config.guestSession ?? getGuestSession()
+  if (!session || useAuthStore.getState().user) return undefined
+  if (!isOwnApiUrl(config.url, BASE_URL)) return undefined
+  return isGuestTokenRoute(config.url, session.code) ? session : undefined
+}
+
+/** A guest (nobody signed in) calling a public route that needs only the guest's academy headers, never the token. */
+const resolveGuestAcademyOnlySession = (config: { guestPublic?: boolean; guestSession?: GuestSession; url?: string }) => {
+  if (config.guestPublic || !isGuestAcademyOnlyRoute(config.url)) return undefined
+  const session = config.guestSession ?? getGuestSession()
+  if (!session || useAuthStore.getState().user) return undefined
+  return session
+}
 
 export const api: AxiosInstance = axios.create({
   baseURL: BASE_URL,
@@ -55,6 +88,8 @@ export const executeTokenRefresh = async (): Promise<string> => {
   }
 
   refreshPromise = (async () => {
+    // Captured first, so the catch below can tell whether the session changed while this refresh ran.
+    const epoch = getSessionEpoch();
     try {
       await discardRefreshTokenIfRestored();
       const currentAccessToken = await getAccessToken();
@@ -70,7 +105,6 @@ export const executeTokenRefresh = async (): Promise<string> => {
       const currentUser = useAuthStore.getState().user;
       const requestDomain = currentUser?.academyDomain;
       const requestIsLearningSpace = currentUser?.isLearningSpace;
-      const epoch = getSessionEpoch();
       const res = await apiRefreshToken(
         currentAccessToken || '',
         currentRefreshToken,
@@ -98,8 +132,10 @@ export const executeTokenRefresh = async (): Promise<string> => {
       return newAccessToken;
     } catch (refreshError: any) {
       const refreshStatus = refreshError?.response?.status;
+      const sessionUnchanged = getSessionEpoch() === epoch && !isSessionSwitching();
       if (refreshStatus === 401 || refreshStatus === 403 || refreshStatus === 420) {
-        await useAuthStore.getState().logout();
+        // A rejection of the previous session's refresh token must not log out the session that replaced it.
+        if (sessionUnchanged) await useAuthStore.getState().logout();
       } else if (__DEV__) {
         console.warn('[API] Refresh token transient failure (network/5xx), preserving session:', refreshError?.message);
       }
@@ -241,20 +277,46 @@ export const ensureValidToken = async (thresholdSeconds = 300): Promise<string |
   i.interceptors.request.use(
     async (config: any) => {
       config.__instance = i;
-      const token = await getAccessToken();
+      // The session this request belongs to: a 401 that arrives after a switch or logout is not retried under the new one.
+      config.__epoch = getSessionEpoch();
       const language = await getDataStorage(LANGUAGE);
+      const guestSession = resolveGuestSession(config)
+      const guestAcademyOnlySession = guestSession ? undefined : resolveGuestAcademyOnlySession(config)
 
-      if (token && !config.headers.noAuth) {
-        config.headers.Authorization = `Bearer ${token}`
+      if (config.guestPublic) {
+        // Guest public routes: no token at all (a stale guest token gets 403), only the picked academy.
+        delete config.headers.Authorization
+      } else if (guestSession) {
+        // Guest-token routes: the guest token and the guest's academy, never the student ones.
+        config.isGuestRequest = true
+        config.headers.Authorization = `Bearer ${guestSession.token}`
+        delete config.headers[AcademyHeaders]
+        delete config.headers[NoAcademyHeaders]
+        Object.assign(config.headers, getGuestAcademyHeaders(guestSession.domain, guestSession.isLearningSpace))
+      } else if (guestAcademyOnlySession) {
+        // Guest on `auth/time`: the guest's academy only (the BE answers 400 without it), no token.
+        delete config.headers.Authorization
+        delete config.headers[AcademyHeaders]
+        delete config.headers[NoAcademyHeaders]
+        Object.assign(config.headers, getGuestAcademyHeaders(guestAcademyOnlySession.domain, guestAcademyOnlySession.isLearningSpace))
+      } else {
+        const token = await getAccessToken();
+        // A guest on this device with nobody signed in: a token left in storage (e.g. a login that failed after
+        // storing it) belongs to no one here and must never be sent.
+        const guestOnly = !!getGuestSession() && !useAuthStore.getState().user;
+
+        if (token && !config.headers.noAuth && !guestOnly) {
+          config.headers.Authorization = `Bearer ${token}`
+        }
+
+        const authState = useAuthStore.getState()
+        const currentUser = authState.user
+        const academyDomain = currentUser ? currentUser.academyDomain : await getDataStorage(ACADEMY_DOMAIN)
+        const isLearningSpace = currentUser ? !!currentUser.isLearningSpace : !!(await getDataStorage(LEARNING_SPACE)) === true
+
+        if ((academyDomain && !isLearningSpace) && config.headers[AcademyHeaders] == undefined) config.headers[AcademyHeaders] = `${academyDomain}`
+        if (isLearningSpace && config.headers[NoAcademyHeaders] == undefined) config.headers[NoAcademyHeaders] = `${isLearningSpace}`
       }
-
-      const authState = useAuthStore.getState()
-      const currentUser = authState.user
-      const academyDomain = currentUser ? currentUser.academyDomain : await getDataStorage(ACADEMY_DOMAIN)
-      const isLearningSpace = currentUser ? !!currentUser.isLearningSpace : !!(await getDataStorage(LEARNING_SPACE)) === true
-
-      if ((academyDomain && !isLearningSpace) && config.headers[AcademyHeaders] == undefined) config.headers[AcademyHeaders] = `${academyDomain}`
-      if (isLearningSpace && config.headers[NoAcademyHeaders] == undefined) config.headers[NoAcademyHeaders] = `${isLearningSpace}`
       if (language) config.headers[LanguageHeaders] = `${language}`
 
       config.headers['x-platform'] = Platform.OS;
@@ -285,8 +347,25 @@ export const ensureValidToken = async (thresholdSeconds = 300): Promise<string |
       async (error: any) => {
         const status = error?.response?.status;
         const originalRequest = error?.config;
+        const isGuestCall = !!(originalRequest?.isGuestRequest || originalRequest?.guestPublic)
+        // A guest (nobody signed in) has no student session to refresh or log out of.
+        const isGuestActive = !!getGuestSession() && !useAuthStore.getState().user
 
-        if (status === 401 && originalRequest) {
+        if (status === 401 && originalRequest?.isGuestRequest && !originalRequest?.guestIgnoreUnauthorized) {
+          // A late 401 from an earlier child's token must not clear the session that is active now.
+          if (shouldExpireGuestOn401(originalRequest?.headers?.Authorization, getGuestSession()?.token)) {
+            await expireGuestSession();
+          }
+        } else if (status === 401 && originalRequest && !isGuestCall && !isGuestActive) {
+          // 401s sent with the revoked token while the account switches: no refresh (that would use the
+          // previous account's refresh token) and no logout; the switch stores the new session itself.
+          if (isSessionSwitching()) {
+            return Promise.reject(error);
+          }
+          // Sent under an earlier session (switched or logged out since): never replay it with the new account's token.
+          if (originalRequest.__epoch !== undefined && originalRequest.__epoch !== getSessionEpoch()) {
+            return Promise.reject(error);
+          }
           const currentUser = useAuthStore.getState().user;
           if (!currentUser) {
             return Promise.reject(error);

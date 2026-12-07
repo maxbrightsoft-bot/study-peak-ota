@@ -334,7 +334,9 @@ const useAuthStore = create<AuthStore>()(
                   channel_data: res?.data?.channel_data || "",
                 };
               } catch (err) {
-                console.error("[Pusher] Authorizer failed:", err);
+                // Status or message only: the axios error carries the request headers (Authorization).
+                const e = err as { response?: { status?: number }; message?: string };
+                console.error("[Pusher] Authorizer failed:", e?.response?.status ?? e?.message);
                 return {
                   auth: "",
                   channel_data: "",

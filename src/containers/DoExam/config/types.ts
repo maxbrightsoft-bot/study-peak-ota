@@ -85,6 +85,15 @@ export type StoredStudentAnswer = {
     lastAnswerTime: number
     questions: Question[]
     runningTime: number
+    /** The server refused this content for good: not resent, kept until the 30-day sweep. */
+    rejected?: boolean
+    /** Guest backups: what late-answers needs to deliver them without a token (offline-answer-durability). */
+    studentExamSessionId?: number
+    code?: string
+    domain?: string
+    isLearningSpace?: boolean
+    /** Device time (ms) of the write: the 30-day sweep ages by it. */
+    writtenAt?: number
 }
 export type QuestionGroupResponse = {
     id: number
