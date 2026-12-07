@@ -24,6 +24,7 @@ import appleAuth from '@invertase/react-native-apple-authentication';
 import { useState } from 'react';
 import { Platform } from 'react-native';
 import { discardRefreshTokenIfRestored } from '@/services/auth/deviceBinding';
+import { LoginAccountMode } from '../configs/types';
 
 const useLogin = () => {
   const { t } = useTranslation();
@@ -36,7 +37,10 @@ const useLogin = () => {
   } = useAuthStore();
   const [openLoginAccountDialog, setOpenLoginAccountDialog] = useState(false)
 
-  const handleOpenLoginAccountDialog = () => {
+  const [loginAccountMode, setLoginAccountMode] = useState<LoginAccountMode>(LoginAccountMode.Login)
+
+  const handleOpenLoginAccountDialog = (mode: LoginAccountMode = LoginAccountMode.Login) => {
+    setLoginAccountMode(mode)
     setOpenLoginAccountDialog(true)
   }
   const handleCloseLoginAccountDialog = () => {
@@ -75,7 +79,7 @@ const useLogin = () => {
     apiLogin: () => Promise<LoginResponse>,
     isLogout = true,
     redirectUrlProp?: string
-  ) => {
+  ): Promise<boolean> => {
     setLoading(true);
     const academyDomain = await getAcademyDomain();
 
@@ -110,11 +114,13 @@ const useLogin = () => {
         redirectParams,
         refreshToken
       );
+      return true;
     } catch (error) {
       toast.error(getErrorMessage(t, error));
       academyDomain && (await removeDataStorage(ACADEMY_DOMAIN));
       await removeDataStorage(LEARNING_SPACE);
       isLogout && setTimeout(() => logout(), 1000);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -268,6 +274,7 @@ const useLogin = () => {
 
   return {
     openLoginAccountDialog,
+    loginAccountMode,
     handleOpenLoginAccountDialog,
     handleCloseLoginAccountDialog,
     onAppleButtonPress,

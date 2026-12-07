@@ -12,7 +12,7 @@ import PasswordRequirements from '@/components/Input/PasswordRequirements'
 import CommonDialog from '@/components/ModalBase/CommonDialog'
 import { ScaledSheet } from 'react-native-size-matters'
 import useAuthStore from '@/store/useAuthStore'
-import { PASSWORD_POLICY } from '@/utils/constants'
+import { newPasswordSchema } from '@/utils/helpers/password'
 
 type Props = {
   visible: boolean
@@ -36,9 +36,7 @@ const ChangePasswordDialog = ({ visible, onClose, cancelText }: Props) => {
       currentPassword: Yup.string()
         .required(t('current_password_required'))
     } : {}),
-    newPassword: Yup.string()
-      .matches(PASSWORD_POLICY, t('password_policy_violation'))
-      .required(t('new_password_required'))
+    newPassword: newPasswordSchema(t)
       .test(
         'not-same-as-current',
         t('new_password_cannot_be_same_as_old_password'),
@@ -66,8 +64,8 @@ const ChangePasswordDialog = ({ visible, onClose, cancelText }: Props) => {
       setLoading(true)
       try {
         await changePasswordApi({
-          ...(hasPassword ? { currentPassword: values.currentPassword.trim() } : {}),
-          newPassword: values.newPassword.trim()
+          ...(hasPassword ? { currentPassword: values.currentPassword } : {}),
+          newPassword: values.newPassword
         })
         if (hasPassword) {
           toast.success(t('change_password_success'))

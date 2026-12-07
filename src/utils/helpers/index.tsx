@@ -348,16 +348,6 @@ export const pauseAndResumeWithConflictRetry = async <T = any>(
   }
 }
 
-export const getPasswordStrength = (password: string): number => {
-  if (!password) return 0
-  let score = 0
-  if (/[a-z]/.test(password)) score++
-  if (/[A-Z]/.test(password)) score++
-  if (/\d/.test(password)) score++
-  if (password.length >= 8) score++
-  return score
-}
-
 export const parseEventData = <T = any>(data: any): T | null => {
   try {
     if (!data) return null
