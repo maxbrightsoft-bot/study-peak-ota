@@ -37,7 +37,11 @@ jest.mock('@/services/socket', () => ({ updateSocketToken: jest.fn() }))
 jest.mock('@/services/auth/deviceBinding', () => ({ discardRefreshTokenIfRestored: jest.fn(() => Promise.resolve()) }))
 jest.mock('@/demoData/mockInterceptor', () => ({ applyMockAdapter: jest.fn(() => Promise.resolve()) }))
 jest.mock('@/hooks/useActivityTracking', () => ({ trackErrorStandalone: jest.fn() }))
-jest.mock('@/store/useAppStore', () => ({ __esModule: true, default: { getState: () => ({ bundleVersion: '0' }) } }))
+jest.mock('@/store/useAppStore', () => ({
+  __esModule: true,
+  default: { getState: () => ({ bundleVersion: '0' }) },
+  waitForAppStoreHydration: jest.fn(() => Promise.resolve()),
+}))
 
 const mockLogout = jest.fn(() => Promise.resolve())
 const mockAuthState: { user: unknown; logout: typeof mockLogout } = { user: null, logout: mockLogout }
