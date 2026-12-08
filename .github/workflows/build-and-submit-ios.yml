@@ -9,11 +9,12 @@ on:
         required: false
         default: 'feat/ios'
       build_profile:
-        description: 'EAS build profile (production / preview)'
+        description: 'EAS build profile (production / preview / staging)'
         type: choice
         options:
           - production
           - preview
+          - staging
         required: true
         default: 'production'
       auto_submit:
