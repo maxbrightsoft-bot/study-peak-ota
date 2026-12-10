@@ -1,4 +1,4 @@
-import React, { FC } from 'react'
+import React, { FC, useRef } from 'react'
 import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
@@ -47,6 +47,19 @@ const GuestInfo = () => {
   const setField = (field: keyof GuestInfoFormValues) => (value: string | number | boolean) => {
     formik.setFieldValue(field, value)
     formik.setFieldTouched(field, true, false)
+  }
+
+  const scrollRef = useRef<ScrollView>(null)
+  const fieldYRef = useRef<Record<string, number>>({})
+
+  const scrollToField = (field: string) => {
+    // Wait briefly for the keyboard / KeyboardAvoidingView resize pass before scrolling.
+    setTimeout(() => {
+      const y = fieldYRef.current[field]
+      if (y !== undefined) {
+        scrollRef.current?.scrollTo({ y: Math.max(0, y - 24), animated: true })
+      }
+    }, 120)
   }
 
   const isBusy = formik.isSubmitting || isWaiting
@@ -174,7 +187,12 @@ const GuestInfo = () => {
           <Text style={styles.headerTitle}>{t('guest_code_checked', { code: exam.code })}</Text>
           <View style={styles.backButton} />
         </View>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+        >
           <View style={styles.examCard}>
             {examRows.map(row => (
               <View key={row.label} style={styles.examRow}>
@@ -188,11 +206,12 @@ const GuestInfo = () => {
           <Text style={styles.note}>{t('guest_paper_note')}</Text>
 
           <Text style={styles.title}>{t('guest_info_title')}</Text>
-          <View>
+          <View onLayout={(e) => { fieldYRef.current.fullName = e.nativeEvent.layout.y }}>
             <FieldLabel label={t('full_name')} required />
             <TextField
               value={formik.values.fullName}
               onChangeText={setField('fullName')}
+              onFocus={() => scrollToField('fullName')}
               error={getError('fullName')}
               disabled={isBusy}
               autoCorrect={false}
@@ -220,22 +239,24 @@ const GuestInfo = () => {
             />
             {!!getError('schoolName') && <Text style={styles.fieldError}>{getError('schoolName')}</Text>}
           </View>
-          <View>
+          <View onLayout={(e) => { fieldYRef.current.parentPhone = e.nativeEvent.layout.y }}>
             <FieldLabel label={t('parent_phone')} required />
             <TextField
               value={formik.values.parentPhone}
               onChangeText={setField('parentPhone')}
+              onFocus={() => scrollToField('parentPhone')}
               error={getError('parentPhone')}
               disabled={isBusy}
               keyboardType={KeyboardType.phonePad as 'phone-pad'}
               placeholder={t('guest_phone_placeholder')}
             />
           </View>
-          <View>
+          <View onLayout={(e) => { fieldYRef.current.studentPhone = e.nativeEvent.layout.y }}>
             <FieldLabel label={t('student_phone_optional')} />
             <TextField
               value={formik.values.studentPhone}
               onChangeText={setField('studentPhone')}
+              onFocus={() => scrollToField('studentPhone')}
               error={getError('studentPhone')}
               disabled={isBusy}
               keyboardType={KeyboardType.phonePad as 'phone-pad'}

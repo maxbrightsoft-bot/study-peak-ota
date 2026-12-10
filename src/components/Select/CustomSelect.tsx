@@ -1,6 +1,6 @@
 import { palette } from '@/theme'
 import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useState } from 'react'
-import { FlatList, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native'
+import { FlatList, Keyboard, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { ScaledSheet, moderateScale } from 'react-native-size-matters'
@@ -95,6 +95,7 @@ const CustomSelect = forwardRef<CustomSelectRef, Props>(
 
     const handleOpen = useCallback(() => {
       if (disabled) return
+      Keyboard.dismiss()
       setKeyword('')
       if (search && onChangeText) onChangeText('')
       onFocus?.()
