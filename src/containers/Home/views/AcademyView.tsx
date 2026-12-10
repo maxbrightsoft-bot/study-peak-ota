@@ -2,7 +2,7 @@ import ArrowRight from '@/assets/iconJSX/arrowRight'
 import CustomCard from '@/components/Card/CustomCard'
 import WaitingExamStart from '../components/Dialog/WaitingExamStart'
 import ConfirmExamCode from '../components/Dialog/ConfirmExamCode'
-import { stripHtml, timeSpanToLocalMoment } from '@/utils/helpers'
+import { checkIsStudent, stripHtml, timeSpanToLocalMoment } from '@/utils/helpers'
 import ExamHistoryDialog from '../components/Dialog/ExamHistoryDialog'
 import { ScheduleStatus } from '../configs/type'
 import RecentTextbook from '../components/RecentTextbook'
@@ -30,7 +30,8 @@ const AcademyView = () => {
   const { t } = useTranslation()
   const { contentMaxWidth } = useResponsive()
   const selectedAcademy = useAuthStore(state => state.selectedAcademy)
-  const isStudent = useAuthStore(state => state.user)?.roles?.includes('Student')
+  const isStudent = checkIsStudent();
+  const isParentMode = !!useAuthStore(state => state.parentViewMode?.isActive)
   const {
     open,
     user,
@@ -137,7 +138,7 @@ const AcademyView = () => {
                         </Text>
                       )}
                     </View>
-
+                    {!isParentMode && (
                     <TouchableOpacity
                       style={[
                         styles.attendBtn,
@@ -165,6 +166,7 @@ const AcademyView = () => {
                           : t('check_in') || '출석하기'}
                       </Text>
                     </TouchableOpacity>
+                    )}
                   </View>
                 </CustomCard>
 
@@ -226,6 +228,7 @@ const AcademyView = () => {
               </View>
 
               <View style={styles.compactRow}>
+                {!isParentMode && (
                 <CustomCard
                   containerStyle={styles.half}
                   style={styles.compactCard}
@@ -242,7 +245,7 @@ const AcademyView = () => {
                     </Text>
                   </View>
                 </CustomCard>
-
+                )}
                 {/* Right Card: 지난 시험 풀기 */}
                 <CustomCard
                   containerStyle={styles.half}

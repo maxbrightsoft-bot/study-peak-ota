@@ -23,6 +23,17 @@ export const Routes = {
         PopQuizResult: "POP_QUIZ_RESULT",
         MyWrongNote: "MY_WRONG_NOTE",
         LinkedAccounts: "LINKED_ACCOUNTS",
+        ParentLinkRequest: "PARENT_LINK_REQUEST",
+        StudentLinkShare: "STUDENT_LINK_SHARE",
+        ParentQrScan: "PARENT_QR_SCAN",
+        ParentWaitingApproval: "PARENT_WAITING_APPROVAL",
+        StudentLinkApproval: "STUDENT_LINK_APPROVAL",
+        AccountLinkRoleSelection: "ACCOUNT_LINK_ROLE_SELECTION",
+        AccountLinkingGroup: "ACCOUNT_LINKING_GROUP",
+        PendingLinkRequests: "PENDING_LINK_REQUESTS",
+        ParentShareLinkConfirm: "PARENT_SHARE_LINK_CONFIRM",
+        ConvertParentRole: "CONVERT_PARENT_ROLE",
+        ViewLinkedAccounts: "VIEW_LINKED_ACCOUNTS",
     },
     UnAuth: {
         Splash: 'SPLASH',
@@ -57,6 +68,7 @@ export const hiddenTabBar = [
     Routes.Auth.PopQuizTake,
     Routes.Auth.PopQuizResult,
     Routes.Auth.LinkedAccounts,
+    Routes.Auth.PendingLinkRequests,
 ]
 
 export const noLayoutScreens = [
@@ -77,4 +89,17 @@ export const noLayoutScreens = [
     Routes.Auth.PopQuizTake,
     Routes.Auth.LinkedAccounts,
     Routes.Auth.PopQuizResult,
+];
+
+export const accountLinkingRoutes = [
+    Routes.Auth.AccountLinkingGroup,
+    Routes.Auth.ParentShareLinkConfirm,
+    Routes.Auth.ParentWaitingApproval,
+    Routes.Auth.ParentQrScan,
+    Routes.Auth.ParentLinkRequest,
+    Routes.Auth.AccountLinkRoleSelection,
+    Routes.Auth.PendingLinkRequests,
+    Routes.Auth.StudentLinkShare,
+    Routes.Auth.StudentLinkApproval,
+    Routes.Auth.ViewLinkedAccounts,
 ];

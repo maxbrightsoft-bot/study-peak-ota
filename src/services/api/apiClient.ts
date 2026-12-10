@@ -22,6 +22,7 @@ import { apiBootstrapRefreshToken, apiRefreshToken, apiRevokeToken } from '@/con
 import { updateSocketToken } from '@/services/socket';
 import { getSessionEpoch } from '@/services/auth/sessionEpoch';
 import { discardRefreshTokenIfRestored } from '@/services/auth/deviceBinding';
+import { ErrorMessageCodes } from '../../utils/constants/error'
 import useAuthStore from '@/store/useAuthStore';
 import useAppStore, { waitForAppStoreHydration } from '@/store/useAppStore';
 import { applyMockAdapter } from '@/demoData/mockInterceptor';
@@ -29,6 +30,8 @@ import { trackErrorStandalone } from '@/hooks/useActivityTracking';
 import { getGuestAcademyHeaders, getGuestSession, GuestSession, isGuestAcademyOnlyRoute, isGuestTokenRoute } from '@/containers/GuestExam/utils/guestSession';
 import { expireGuestSession } from '@/containers/GuestExam/utils/guestNavigation';
 import { isOwnApiUrl, isSessionSwitching, shouldExpireGuestOn401 } from './sessionGuard';
+import { currentScreen, reset } from '@/navigators/NavigationHelpers';
+import { Routes } from '@/navigators/RouteName';
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -309,11 +312,9 @@ export const ensureValidToken = async (thresholdSeconds = 300): Promise<string |
           config.headers.Authorization = `Bearer ${token}`
         }
 
-        const authState = useAuthStore.getState()
-        const currentUser = authState.user
-        const academyDomain = currentUser ? currentUser.academyDomain : await getDataStorage(ACADEMY_DOMAIN)
-        const isLearningSpace = currentUser ? !!currentUser.isLearningSpace : !!(await getDataStorage(LEARNING_SPACE)) === true
-
+        const academyDomain = await getDataStorage(ACADEMY_DOMAIN)
+        const isLearningSpace = !academyDomain
+    
         if ((academyDomain && !isLearningSpace) && config.headers[AcademyHeaders] == undefined) config.headers[AcademyHeaders] = `${academyDomain}`
         if (isLearningSpace && config.headers[NoAcademyHeaders] == undefined) config.headers[NoAcademyHeaders] = `${isLearningSpace}`
       }
@@ -404,6 +405,26 @@ export const ensureValidToken = async (thresholdSeconds = 300): Promise<string |
           console.log('[API ERR]', error?.config?.method?.toUpperCase(), error?.config?.url, status, error?.message);
         }
 
+        const responseData = error?.response?.data;
+
+        const errorCode =
+          responseData?.title ||
+          responseData?.code ||
+          responseData?.message ||
+          responseData?.instance ||
+          (typeof responseData === 'string' ? responseData : undefined);
+
+        if (errorCode === ErrorMessageCodes.AccountLinkNotFound) {
+          const currentUser = useAuthStore.getState().user;
+          if (currentUser) {
+            await useAuthStore.getState().setUserCustom(currentUser);
+          }
+          if (currentScreen() !== Routes.Auth.Home) {
+            reset(Routes.Auth.Home);
+          }
+          error.isSilent = true;
+        }
+        
         if (status === 426) {
           const data = error?.response?.data;
           if (__DEV__) {

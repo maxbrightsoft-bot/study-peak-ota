@@ -6,16 +6,17 @@ import {
   Pusher,
   PusherChannel,
   PusherEvent,
+  PusherMember,
 } from "@pusher/pusher-websocket-react-native";
 import {
-  AcademyHeaders,
   BASE_URL,
-  NoAcademyHeaders,
   PUSHER_CONFIG,
   ACCESS_TOKEN,
   REFRESH_TOKEN,
   ACADEMY_DOMAIN,
+  AcademyHeaders,
   LEARNING_SPACE,
+  NoAcademyHeaders,
   REDIRECT_URL,
   APPLE_USER_KEY,
   DEMO_MODE_STORAGE_KEY,
@@ -38,6 +39,9 @@ import { GoogleSignin } from "@react-native-google-signin/google-signin";
 import { disconnectSocket } from "@/services/socket";
 import { toast } from "@/utils/helpers";
 import crashlytics from '@react-native-firebase/crashlytics'
+import { ParentLinkResponse, getLinkedStudentsForParentApi } from "@/containers/AccountLinking/apiClients";
+import { Role } from "@/utils/enums";
+import { getDataStorage } from "@/utils/storage";
 
 interface EventHandler<T = any> {
   eventName: string;
@@ -45,6 +49,21 @@ interface EventHandler<T = any> {
 }
 
 const channelHandlersRegistry = new Map<string, Set<any>>();
+
+export interface SubscribeOptions {
+  onMemberRemoved?: (member: PusherMember) => void;
+  onSubscriptionSucceeded?: (data?: any) => void;
+}
+
+export interface ParentViewModeState {
+  isActive: boolean;
+  linkId: number | null;
+  studentSuperId?: number | null;
+  studentAcademyUserId?: number | null;
+  studentName: string | null;
+  studentEmail: string | null;
+  studentAcademyDomain: string | null;
+}
 
 interface StoreState {
   isLoading: boolean;
@@ -73,10 +92,21 @@ interface StoreState {
   isDemoMode: boolean;
   isWeakPassword: boolean;
   activeEventHandlers: Record<string, EventHandler[]>;
+  parentViewMode: ParentViewModeState | null;
+  selectedStudentSuperId: number | null;
+  linkedStudents: ParentLinkResponse[];
+  isUserCustomLoaded: boolean;
+  hasConfirmedWarning: boolean;
+  isMustChangePasswordDismissed: boolean;
 }
 
 interface StoreActions {
   setUser: (user: UserResponse | null) => void;
+  setUserCustom: (user: UserResponse | null) => Promise<void>;
+  setParentViewMode: (viewMode: ParentViewModeState | null) => void;
+  setSelectedStudentSuperId: (id: number | null) => void;
+  setLinkedStudents: (students: ParentLinkResponse[]) => void;
+  syncParentLinkedStudents: (signal?: AbortSignal) => Promise<ParentLinkResponse[]>;
   setHasConsented: (value: boolean) => void;
   setIsDemoMode: (value: boolean) => void;
   setAcademies: (academies: AcademyResponse[]) => void;
@@ -97,15 +127,13 @@ interface StoreActions {
   setActiveTimerSeconds: (seconds: number | undefined) => void;
   setIsOpenTimerDialog: (isOpen: boolean) => void;
 
-  initializePusher: (
-    academyDomain: string,
-    isLearningSpace: boolean
-  ) => Promise<Pusher>;
+  initializePusher: (academyDomain?: string, isLearningSpace?: boolean) => Promise<Pusher>;
 
   subscribeChannel: (
     pusher: Pusher,
     channelName: string,
-    getEventHandlers: EventHandler[] | (() => EventHandler[])
+    getEventHandlers: EventHandler[] | (() => EventHandler[]),
+    options?: SubscribeOptions
   ) => Promise<PusherChannel>;
 
   unsubscribeChannelSafe: (
@@ -122,6 +150,8 @@ interface StoreActions {
   logout: () => Promise<void>;
   setHasSeenTutorial: (value: boolean) => void;
   setWeakPassword: (value: boolean) => void;
+  setHasConfirmedWarning: (value: boolean) => void;
+  setIsMustChangePasswordDismissed: (value: boolean) => void;
 }
 
 type AuthStore = StoreState & StoreActions;
@@ -137,6 +167,49 @@ const runPusherSerialized = <T>(task: () => Promise<T>): Promise<T> => {
   const run = pusherLifecycleQueue.then(task, task);
   pusherLifecycleQueue = run.then(() => undefined, () => undefined);
   return run;
+};
+
+const computeParentViewMode = (
+  studentsList: ParentLinkResponse[],
+  academyDomain?: string | null,
+  selectedStudentSuperId?: number | null
+): ParentViewModeState => {
+  if (studentsList.length === 0) {
+    return {
+      isActive: true,
+      linkId: null,
+      studentSuperId: null,
+      studentAcademyUserId: null,
+      studentName: null,
+      studentEmail: null,
+      studentAcademyDomain: academyDomain || null,
+    };
+  }
+  const matchedChild = selectedStudentSuperId
+    ? studentsList.find((item) => item.studentSuperId === selectedStudentSuperId)
+    : undefined;
+  if (!matchedChild) {
+    const firstChild = studentsList[0];
+    return {
+      isActive: true,
+      linkId: firstChild.id,
+      studentSuperId: firstChild.studentSuperId || null,
+      studentAcademyUserId: firstChild.studentAcademyUserId || null,
+      studentName: firstChild.studentName || null,
+      studentEmail: firstChild.studentEmail || null,
+      studentAcademyDomain: academyDomain || null,
+    };
+  }
+
+  return {
+    isActive: true,
+    linkId: matchedChild.id,
+    studentSuperId: matchedChild.studentSuperId || null,
+    studentAcademyUserId: matchedChild.studentAcademyUserId || null,
+    studentName: matchedChild.studentName || null,
+    studentEmail: matchedChild.studentEmail || null,
+    studentAcademyDomain: academyDomain || null,
+  };
 };
 
 const useAuthStore = create<AuthStore>()(
@@ -165,10 +238,99 @@ const useAuthStore = create<AuthStore>()(
       isDemoMode: false,
       isWeakPassword: false,
       activeEventHandlers: {},
+      parentViewMode: null,
+      selectedStudentSuperId: null,
+      linkedStudents: [],
+      isUserCustomLoaded: false,
+      hasConfirmedWarning: false,
+      isMustChangePasswordDismissed: false,
 
       setUser: (user) => {
         set((state) => {
           state.user = user;
+          state.isUserCustomLoaded = true;
+        });
+      },
+
+      setUserCustom: async (user) => {
+        if (!user) {
+          set((state) => {
+            state.user = null;
+            state.linkedStudents = [];
+            state.parentViewMode = null;
+            state.selectedStudentSuperId = null;
+            state.isUserCustomLoaded = true;
+          });
+          return;
+        }
+
+        let studentsList: ParentLinkResponse[] = [];
+        let newParentViewMode: ParentViewModeState | null = null;
+        const selectedStudentSuperId = get().selectedStudentSuperId;
+
+        const isParent = user?.roles?.includes(Role.Parent);
+        if (isParent) {
+          try {
+            const response = await getLinkedStudentsForParentApi();
+            studentsList = response.data?.data || [];
+            newParentViewMode = computeParentViewMode(
+              studentsList,
+              user.academyDomain,
+              selectedStudentSuperId
+            );
+          } catch (error) {
+            console.error("Failed to fetch linked children:", error);
+            return;
+          }
+        }
+
+        set((state) => {
+          state.user = user;
+          if (isParent) {
+            state.linkedStudents = studentsList;
+            state.parentViewMode = newParentViewMode;
+            state.selectedStudentSuperId = newParentViewMode?.studentSuperId || null;
+          } else {
+            state.parentViewMode = null;
+            state.selectedStudentSuperId = null;
+          }
+          state.isUserCustomLoaded = true;
+        });
+      },
+
+      setLinkedStudents: (students) => {
+        const currentUser = get().user;
+        const selectedStudentSuperId = get().selectedStudentSuperId;
+        const newParentViewMode = computeParentViewMode(
+          students,
+          currentUser?.academyDomain,
+          selectedStudentSuperId
+        );
+
+        set((state) => {
+          state.linkedStudents = students;
+          state.parentViewMode = newParentViewMode;
+          state.selectedStudentSuperId = newParentViewMode?.studentSuperId || null;
+        });
+      },
+
+      syncParentLinkedStudents: async (signal?: AbortSignal) => {
+        const response = await getLinkedStudentsForParentApi(signal);
+        const studentsList = response.data?.data || [];
+        get().setLinkedStudents(studentsList);
+        return studentsList;
+      },
+
+      setSelectedStudentSuperId: (id) => {
+        set((state) => {
+          state.selectedStudentSuperId = id;
+        });
+      },
+
+      setParentViewMode: (viewMode) => {
+        set((state) => {
+          state.parentViewMode = viewMode;
+          state.selectedStudentSuperId = viewMode?.studentSuperId || null;
         });
       },
 
@@ -192,6 +354,16 @@ const useAuthStore = create<AuthStore>()(
       setHasSeenTutorial: (value) => {
         set((state) => {
           state.hasSeenTutorial = value
+        })
+      },
+      setHasConfirmedWarning: (value) => {
+        set((state) => {
+          state.hasConfirmedWarning = value
+        })
+      },
+      setIsMustChangePasswordDismissed: (value) => {
+        set((state) => {
+          state.isMustChangePasswordDismissed = value
         })
       },
 
@@ -222,6 +394,10 @@ const useAuthStore = create<AuthStore>()(
       },
 
       setSelectAcademy: (academy = null) => {
+        try {
+          const useAccountLinkingStore = require('@/store/useAccountLinkingStore').default;
+          useAccountLinkingStore?.getState()?.resetStudySpaceState?.(true);
+        } catch {}
         set((state) => {
           state.selectedAcademy = academy;
         });
@@ -278,7 +454,7 @@ const useAuthStore = create<AuthStore>()(
         });
       },
 
-      initializePusher: async (academyDomain, isLearningSpace) => {
+      initializePusher: async (academyDomain?: string, isLearningSpace?: boolean) => {
         // Skip Pusher trong Demo Mode
         const { isDemoMode } = get();
         if (isDemoMode) {
@@ -371,7 +547,7 @@ const useAuthStore = create<AuthStore>()(
         });
       },
 
-      subscribeChannel: async (pusher, channelName, getEventHandlers) => {
+      subscribeChannel: async (pusher, channelName, getEventHandlers, options) => {
         if (!pusher || !isPusherConnected || isPusherDisconnecting) {
           return undefined as any;
         }
@@ -386,11 +562,18 @@ const useAuthStore = create<AuthStore>()(
 
           const existing = pusher?.getChannel?.(channelName);
           if (existing) {
+            if (options?.onSubscriptionSucceeded) {
+              existing.onSubscriptionSucceeded = options.onSubscriptionSucceeded;
+              if (existing.members?.size > 0) {
+                options.onSubscriptionSucceeded(existing);
+              }
+            }
             return existing;
           }
 
           const channel = await pusher.subscribe({
             channelName,
+            ...options,
             onEvent: (event: PusherEvent) => {
               try {
                 const handlerGetters = channelHandlersRegistry.get(channelName);
@@ -536,7 +719,10 @@ const useAuthStore = create<AuthStore>()(
             DEMO_SESSION_BACKUP_STORAGE_KEY,
           ].filter((key): key is string => typeof key === 'string');
           await AsyncStorage.multiRemove(keysToRemove);
-
+          try {
+            const useAccountLinkingStore = require('@/store/useAccountLinkingStore').default;
+            useAccountLinkingStore?.getState()?.resetStudySpaceState?.(true);
+          } catch {}
           set(() => ({
             isLoading: false,
             user: null,
@@ -550,6 +736,12 @@ const useAuthStore = create<AuthStore>()(
             channel: undefined,
             isDemoMode: false,
             hasConsented: false,
+            parentViewMode: null,
+            selectedStudentSuperId: null,
+            linkedStudents: [],
+            isUserCustomLoaded: false,
+            hasConfirmedWarning: false,
+            isMustChangePasswordDismissed: false,
           }));
 
           try {
@@ -588,10 +780,12 @@ const useAuthStore = create<AuthStore>()(
         user: state.user,
         academies: state.academies,
         selectedAcademy: state.selectedAcademy,
+        parentViewMode: state.parentViewMode,
+        selectedStudentSuperId: state.selectedStudentSuperId,
         language: state.language,
         hasConsented: state.hasConsented,
         hasSeenTutorial: state.hasSeenTutorial,
-        isDemoMode: state.isDemoMode,
+        isDemoMode: state.isDemoMode
       }),
     }
   )

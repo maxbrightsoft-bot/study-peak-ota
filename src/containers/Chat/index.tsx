@@ -20,6 +20,7 @@ import TextTooltip from '@/components/Tooltip/TextTooltip'
 import { ConversationListSkeleton } from '@/components/Skeleton'
 import { getConversationById } from './apiClient/conversationService'
 import { getErrorMessage, toast } from '@/utils/helpers'
+import useAuthStore from '@/store/useAuthStore'
 
 const getConversationTitle = (
   conversation: ConversationsResponse,
@@ -192,6 +193,7 @@ export default function Question({
   initialConversationId,
   onInitialConversationConsumed
 }: QuestionProps = {}) {
+  const isParentMode = !!useAuthStore(state => state.parentViewMode?.isActive)
   const {
     t,
     search,
@@ -301,10 +303,12 @@ export default function Question({
     <View style={styles.container}>
       <View style={[styles.header]}>
         <Text style={styles.headerTitle}>{t('question')}</Text>
-        <TouchableOpacity style={styles.floatingButton} onPress={openCreateConversationDialog}>
-          <AddChatIcon />
-          <Text style={styles.floatingButtonText}>{t('ask_question')}</Text>
-        </TouchableOpacity>
+        {!isParentMode && (
+          <TouchableOpacity style={styles.floatingButton} onPress={openCreateConversationDialog}>
+            <AddChatIcon />
+            <Text style={styles.floatingButtonText}>{t('ask_question')}</Text>
+          </TouchableOpacity>
+        )}
       </View>
       <View style={{ backgroundColor: palette.bg[100], flex: 1, paddingHorizontal: 20, paddingTop: 30, gap: 16 }}>
         <View style={styles.tabsContainer}>

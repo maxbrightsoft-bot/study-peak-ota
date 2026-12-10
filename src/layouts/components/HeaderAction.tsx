@@ -1,5 +1,6 @@
 import { View, TouchableOpacity } from 'react-native'
 import React, { useState } from 'react'
+import { ms } from 'react-native-size-matters'
 import useTimers from '../hooks/useTimer'
 import useAlarm from '../hooks/useAlarm'
 import TimerDropDown from './TimerDropDown'
@@ -11,12 +12,14 @@ import SettingIcon from '@/assets/iconJSX/setting'
 import { palette } from '@/theme'
 import { currentScreen } from '@/navigators/NavigationHelpers'
 import { Routes } from '@/navigators/RouteName'
+import { checkIsParentMode } from '@/utils/helpers'
 
 const HeaderAction = () => {
   const isFocused = useIsFocused()
   const isOpenTimerDialog = useAuthStore(state => state.isOpenTimerDialog)
   const setIsOpenTimerDialog = useAuthStore(state => state.setIsOpenTimerDialog)
   const [openSettingDialog, setOpenSettingDialog] = useState<boolean>(false)
+  const isParent = checkIsParentMode();
 
   const isDialogOpen = isOpenTimerDialog && isFocused
 
@@ -45,6 +48,9 @@ const HeaderAction = () => {
 
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+      {isParent ? (
+        <View style={{ width: ms(16) }} />
+      ) : (
       <TimerDropDown
         speaker={speaker}
         disabledSpeaker={disabledSpeaker}
@@ -57,10 +63,16 @@ const HeaderAction = () => {
         onToggleSpeaker={handleToggleSpeaker}
         onToggleTimerDialog={handleTimerDialogToggle}
       />
-      <TouchableOpacity onPress={() => handleOpenSettingDialog()}>
+      )}
+      <TouchableOpacity
+        style={{ width: ms(40), height: ms(40), alignItems: 'center', justifyContent: 'center' }}
+        onPress={() => handleOpenSettingDialog()}
+        activeOpacity={0.7}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+       >
         <SettingIcon color={currentScreen() === Routes.Auth.Home ? "#FFF": palette.grey[300]} />
       </TouchableOpacity>
-      {isFocused && <AudioGuideModal {...audioGuideModalProps} />}
+      {!isParent && isFocused && <AudioGuideModal {...audioGuideModalProps} />}
       <Setting open={openSettingDialog && isFocused} onClose={handleCloseSettingDialog} />
     </View>
   )

@@ -15,6 +15,7 @@ export const GUEST_DEVICE_KEY = 'TS_GUEST_DEVICE_KEY'
 export const GUEST_RESUME_KEY = 'TS_GUEST_RESUME'
 /** Guest `end` calls that failed offline (Back): retried by the app flusher until done, 401/404 or the token's expiry. Holds tokens: never log it. */
 export const GUEST_PENDING_END_KEY = 'TS_GUEST_PENDING_END'
+export const IS_BIOMETRIC_ENABLED = 'IS_BIOMETRIC_ENABLED'
 export const LanguageHeaders = "Accept-Language"
 export const ACADEMY_DOMAIN = "ACADEMY_DOMAIN"
 export const LEARNING_SPACE = "LEARNING_SPACE"

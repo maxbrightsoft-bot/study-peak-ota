@@ -10,9 +10,10 @@ import Calendar from '../components/Calendar'
 import useSchedule from '../hooks/useSchedule'
 import NoteEvent from '../components/NoteEvent'
 import CreateNewScheduleDialog from '../components/Dialog/CreateNewScheduleDialog'
-import { ScaledSheet } from 'react-native-size-matters'
+import { ScaledSheet, ms } from 'react-native-size-matters'
 import { ConfirmDialog } from '@/components/ModalBase/ConfirmDialog'
 import StudyTimerCard from '../components/StudyTimerCard'
+import useAuthStore from '@/store/useAuthStore'
 import { Ionicons } from '@expo/vector-icons'
 import { navigate } from '@/navigators/NavigationHelpers'
 import { Routes } from '@/navigators/RouteName'
@@ -21,6 +22,7 @@ import useResponsive from '@/hooks/useResponsive'
 
 const StudySpaceView = () => {
   const { contentMaxWidth } = useResponsive()
+  const isParentMode = !!useAuthStore(state => state.parentViewMode?.isActive)
   const {
     t,
     user,
@@ -73,14 +75,16 @@ const StudySpaceView = () => {
             <View>
               <Text style={{ fontSize: 11, color: palette.main[600], fontWeight: 500 }}>{t('schedule_detail')}</Text>
             </View>
-            <TouchableOpacity
-              style={styles.fabButton}
-              onPress={() => handleOpenDialog()}
-              activeOpacity={0.85}
-            >
-              <Text style={styles.fabIcon}>＋</Text>
-              <Text style={styles.fabText}>{t('add_new_schedule')}</Text>
-            </TouchableOpacity>
+            {!isParentMode && (
+              <TouchableOpacity
+                style={styles.fabButton}
+                onPress={() => handleOpenDialog()}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.fabIcon}>＋</Text>
+                <Text style={styles.fabText}>{t('add_new_schedule')}</Text>
+              </TouchableOpacity>
+            )}
 
             <View style={{ marginBottom: 24 }}>
               <Calendar
@@ -303,7 +307,7 @@ const styles = ScaledSheet.create({
     paddingVertical: '7@ms',
     paddingHorizontal: '14@ms',
     shadowColor: palette.main[600],
-    shadowOffset: { width: 0, height: '3@ms' },
+    shadowOffset: { width: 0, height: ms(3) },
     shadowOpacity: 0.3,
     shadowRadius: '6@ms',
     elevation: '4@ms',
