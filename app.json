@@ -4,7 +4,7 @@
     "slug": "touch-study-mobile",
     "jsEngine": "hermes",
     "newArchEnabled": false,
-    "version": "1.0.3",
+    "version": "1.0.13",
     "orientation": "portrait",
     "icon": "./assets/app-icon.png",
     "scheme": "com.max.britghtsoft.touchstudymobile",
@@ -16,6 +16,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "jsEngine": "jsc",
+      "buildNumber": "9",
       "supportsTablet": true,
       "bundleIdentifier": "com.max.britghtsoft.touchstudymobile",
       "infoPlist": {
