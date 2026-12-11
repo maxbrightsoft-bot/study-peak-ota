@@ -60,6 +60,18 @@ const sendLate = async (data: GuestBackup): Promise<AnswerOutcome> => {
   }
 }
 
+/**
+ * Whether the backup may go out on the live token, which writes to whatever attempt is live: only for that same attempt.
+ * A backup under the live key can be another attempt's (the teacher deleted one and its number was reused). Attempt not
+ * known yet (resumed, exam not open): no, late-answers delivers it pinned to its own attempt. A backup without an id
+ * (older app) can't go through late-answers: on a first attempt (no `#`) the token stays its only way out.
+ */
+const isLiveAttempt = (key: string, data: GuestBackup, session: GuestSession): boolean => {
+  if (guestBackupKeys(session).recoverKey !== key) return false
+  if (!data.studentExamSessionId) return !key.includes('#')
+  return data.studentExamSessionId === session.studentExamSessionId
+}
+
 const doDeliver = async (key: string, liveSession?: GuestSession): Promise<AnswerOutcome> => {
   try {
     const data = parseBackup(await AsyncStorage.getItem(key)) as GuestBackup | null
@@ -69,7 +81,7 @@ const doDeliver = async (key: string, liveSession?: GuestSession): Promise<Answe
     }
     if (data.rejected) return 'rejected'
     let outcome: AnswerOutcome | undefined
-    if (liveSession && guestBackupKeys(liveSession).recoverKey === key) {
+    if (liveSession && isLiveAttempt(key, data, liveSession)) {
       try {
         outcome = classifyAnswerOutcome(await flushGuestAnswersApi(liveSession, toAnswerBody(data)))
       } catch (error) {
@@ -86,7 +98,7 @@ const doDeliver = async (key: string, liveSession?: GuestSession): Promise<Answe
 }
 
 /**
- * Delivers one guest backup (`grc.<backupScope>`): with the live token when `liveSession` owns it, else (or on its
+ * Delivers one guest backup (`grc.<backupScope>`): with the live token when it is `liveSession`'s own attempt, else (or on its
  * 401) through late-answers. Removed only after the server confirmed that same content; marked rejected on a final
  * refusal; kept on anything temporary. One send per backup at a time. Never throws.
  */

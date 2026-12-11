@@ -9,6 +9,8 @@ import useExamSolving, { ANSWER_SEND_DEBOUNCE_MS } from '../useExamSolving'
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 )
+jest.mock('@/containers/GuestExam/utils/guestBackup', () => ({ deliverGuestBackup: jest.fn(() => Promise.resolve('retry')) }))
+const { deliverGuestBackup: mockDeliver } = jest.requireMock('@/containers/GuestExam/utils/guestBackup')
 jest.mock('@react-native-community/netinfo', () => ({ addEventListener: jest.fn(() => jest.fn()) }))
 jest.mock('../../apiClients', () => ({ answerQuestionExam: jest.fn() }))
 const { answerQuestionExam: mockAnswer } = jest.requireMock('../../apiClients')
@@ -176,6 +178,94 @@ describe('flushAllAnswers (before a manual finish)', () => {
     await hook.current?.flushAllAnswers()
     expect(mockAnswer).not.toHaveBeenCalled()
     expect(await stored()).toBeNull()
+  })
+})
+
+describe('guest attempts', () => {
+  const GUEST_KEY = 'grc.AB12C.k3x'
+  const guestSession = { token: 'tok-1', code: 'AB12C', domain: 'acme', isLearningSpace: false, backupScope: 'AB12C.k3x' }
+  const guest = { isGuest: true, guestSession, guestBackupScope: 'AB12C.k3x', guestAcademy: { domain: 'acme', isLearningSpace: false } }
+  const guestBackup = { ...backup, studentExamSessionId: 3616, code: 'AB12C', domain: 'acme', isLearningSpace: false }
+
+  it("sends on this attempt's own session, so a late send never goes out on the next attempt's token", async () => {
+    await AsyncStorage.setItem(GUEST_KEY, JSON.stringify(guestBackup))
+    mockAnswer.mockResolvedValue({ data: { status: 1, data: null } })
+    const hook = render(guest)
+
+    await hook.current?.flushAllAnswers()
+
+    expect(mockAnswer).toHaveBeenCalledWith('AB12C', expect.objectContaining({ lastAnswerTime: backup.lastAnswerTime }), guestSession, 3616)
+  })
+
+  describe('teacher deleted the attempt', () => {
+    const removed = { response: { status: 420, data: { status: 420, errorKey: 'ExamAttemptRemoved' } } }
+    const finished = { response: { status: 420, data: { status: 420, errorKey: 'ExamHasFinished' } } }
+    const { toast: mockToast } = jest.requireMock('@/utils/helpers')
+
+    it('calls onAttemptRemoved on 420 ExamAttemptRemoved', async () => {
+      await AsyncStorage.setItem(GUEST_KEY, JSON.stringify(guestBackup))
+      mockAnswer.mockRejectedValue(removed)
+      const onAttemptRemoved = jest.fn()
+      const hook = render({ ...guest, onAttemptRemoved })
+
+      await hook.current?.flushAllAnswers()
+
+      expect(onAttemptRemoved).toHaveBeenCalledTimes(1)
+      expect(JSON.parse((await AsyncStorage.getItem(GUEST_KEY)) || 'null').rejected).toBe(true)
+      expect(mockToast.error).not.toHaveBeenCalled()
+    })
+
+    it('does not call onAttemptRemoved on 420 ExamHasFinished', async () => {
+      await AsyncStorage.setItem(GUEST_KEY, JSON.stringify(guestBackup))
+      mockAnswer.mockRejectedValue(finished)
+      const onAttemptRemoved = jest.fn()
+      const hook = render({ ...guest, onAttemptRemoved })
+
+      await hook.current?.flushAllAnswers()
+
+      expect(onAttemptRemoved).not.toHaveBeenCalled()
+      expect(JSON.parse((await AsyncStorage.getItem(GUEST_KEY)) || 'null').rejected).toBe(true)
+    })
+  })
+
+  it.each([
+    ['newer', NOW - 1000],
+    ['older', NOW - 50_000]
+  ])("does not restore another attempt's backup: sets it aside and sends it late (%s than the server)", async (_, lastAnswerTime) => {
+    const other = { ...guestBackup, studentExamSessionId: 11, lastAnswerTime }
+    await AsyncStorage.setItem(GUEST_KEY, JSON.stringify(other))
+    const updateQuestionList = jest.fn()
+    const hook = render({ ...guest, updateQuestionList })
+
+    await hook.current?.flushAllAnswers()
+
+    expect(mockAnswer).not.toHaveBeenCalled()
+    expect(updateQuestionList).not.toHaveBeenCalled()
+    expect(mockDeliver.mock.calls).toEqual([[`${GUEST_KEY}~11`]])
+    expect(JSON.parse((await AsyncStorage.getItem(`${GUEST_KEY}~11`)) || 'null')).toEqual(other)
+    expect(await AsyncStorage.getItem(GUEST_KEY)).toBeNull()
+  })
+
+  it("the next answer does not overwrite another attempt's unsent backup", async () => {
+    const other = { ...guestBackup, studentExamSessionId: 11 }
+    await AsyncStorage.setItem(GUEST_KEY, JSON.stringify(other))
+    mockAnswer.mockRejectedValue(new Error('Network Error'))
+    const hook = render({ ...guest, examId: 5 })
+    await flush()
+    hook.current?.updateQuestionAnswer({ questionId: 1, answer: 3 } as Parameters<Hook['updateQuestionAnswer']>[0])
+    await flush()
+
+    expect(JSON.parse((await AsyncStorage.getItem(GUEST_KEY)) || 'null').studentExamSessionId).toBe(3616)
+    expect(JSON.parse((await AsyncStorage.getItem(`${GUEST_KEY}~11`)) || 'null')).toEqual(other)
+  })
+
+  it('still ends the exam when the stored backup is another attempt\'s, without waiting for its delivery', async () => {
+    mockDeliver.mockReturnValueOnce(new Promise(() => {}))
+    await AsyncStorage.setItem(GUEST_KEY, JSON.stringify({ ...guestBackup, studentExamSessionId: 11 }))
+    const handleExamEnded = jest.fn()
+    render({ ...guest, examId: 5, isEnding: true, handleExamEnded })
+    await flush()
+    expect(handleExamEnded).toHaveBeenCalled()
   })
 })
 

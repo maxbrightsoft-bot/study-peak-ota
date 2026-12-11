@@ -3,6 +3,7 @@ import {
   abandonStartedAttempt,
   declineResumedAttempt,
   dropGuestStateUnlessLeft,
+  endUnusedRetake,
   expireGuestSession,
   guestInfoBackAction,
   handleGuestInfoBeforeRemove,
@@ -42,6 +43,29 @@ const { clearGuestSession: mockClearGuestSession } = jest.requireMock('../guestS
 const session = { token: 't', code: 'AB12', domain: 'd', isLearningSpace: false }
 
 beforeEach(() => jest.clearAllMocks())
+
+describe('endUnusedRetake', () => {
+  const retake = { ...session, token: 't2' }
+
+  it.each([
+    ['the result screen\'s session is still set', { token: 't' }],
+    ['no session is set', undefined]
+  ])('ends it here and on the server when %s', async (_, current) => {
+    mockGetGuestSession.mockReturnValue(current)
+    await endUnusedRetake(retake, 't')
+    expect(mockClearGuestResumePointer).toHaveBeenCalledTimes(1)
+    expect(mockClearGuestSession).toHaveBeenCalledTimes(1)
+    expect(mockEndGuestExamApi).toHaveBeenCalledWith(retake)
+  })
+
+  it('leaves another session that is live by then alone', async () => {
+    mockGetGuestSession.mockReturnValue({ token: 'other' })
+    await endUnusedRetake(retake, 't')
+    expect(mockClearGuestResumePointer).not.toHaveBeenCalled()
+    expect(mockClearGuestSession).not.toHaveBeenCalled()
+    expect(mockEndGuestExamApi).toHaveBeenCalledWith(retake)
+  })
+})
 
 describe('runAfterStart', () => {
   it('ends the attempt when joining fails after start', async () => {

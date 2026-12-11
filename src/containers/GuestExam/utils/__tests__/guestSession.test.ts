@@ -4,7 +4,10 @@ import {
   clearGuestSession,
   getGuestAcademyHeaders,
   getGuestSession,
+  guestAttemptScope,
+  guestBackupKeys,
   guestBackupScope,
+  guestKeysToDrop,
   isGuestAcademyOnlyRoute,
   isGuestTokenRoute,
   removeLegacyGuestSession,
@@ -21,6 +24,8 @@ describe('isGuestTokenRoute', () => {
   it('allows the guest result and end routes and the Pusher auth route', () => {
     expect(isGuestTokenRoute(`${BASE}/api/guest-exams/result`, 'aB3kZ')).toBe(true)
     expect(isGuestTokenRoute(`${BASE}/api/guest-exams/end`, 'aB3kZ')).toBe(true)
+    expect(isGuestTokenRoute(`${BASE}/api/guest-exams/retake`, 'aB3kZ')).toBe(true)
+    expect(isGuestTokenRoute(`${BASE}/api/guest-exams/select`, 'aB3kZ')).toBe(true)
     expect(isGuestTokenRoute(`${BASE}/api/auth/pusher`, 'aB3kZ')).toBe(true)
   })
 
@@ -148,6 +153,37 @@ describe('isGuestAcademyOnlyRoute', () => {
 
   it('is not a guest-token route, so auth/time never carries the guest token', () => {
     expect(isGuestTokenRoute(`${BASE}/api/auth/time`, 'aB3kZ')).toBe(false)
+  })
+})
+
+describe('guestAttemptScope', () => {
+  it('keeps the old scope for attempt 1 or an older server', () => {
+    expect(guestAttemptScope('AB12.k3x', 1)).toBe('AB12.k3x')
+    expect(guestAttemptScope('AB12.k3x', undefined)).toBe('AB12.k3x')
+  })
+
+  it('gives every later attempt its own scope, replacing the previous suffix', () => {
+    expect(guestAttemptScope('AB12.k3x', 2)).toBe('AB12.k3x#2')
+    expect(guestAttemptScope('AB12.k3x#2', 3)).toBe('AB12.k3x#3')
+  })
+
+  it('works for a session without a scope (older pointer: the bare code)', () => {
+    expect(guestAttemptScope('AB12', 2)).toBe('AB12#2')
+  })
+
+  it('keeps the first attempt\'s undelivered backup when the session moves to the second one', () => {
+    const now = Date.now()
+    const pending = JSON.stringify({ lastAnswerTime: now, writtenAt: now, questions: [{ id: 1 }] })
+    const second = guestBackupKeys({ code: 'AB12', backupScope: 'AB12.k3x#2' })
+    expect(second).toEqual({ recoverKey: 'grc.AB12.k3x#2', rollbackKey: 'grb.AB12.k3x#2' })
+    const entries: [string, string | null][] = [
+      ['grc.AB12.k3x', pending],
+      ['grb.AB12.k3x', '{}'],
+      [second.recoverKey, '{}'],
+      [second.rollbackKey, '{}']
+    ]
+    expect(guestKeysToDrop(entries, now, 'AB12.k3x#2')).toEqual([])
+    expect(guestKeysToDrop(entries, now)).toEqual([second.recoverKey, second.rollbackKey])
   })
 })
 
