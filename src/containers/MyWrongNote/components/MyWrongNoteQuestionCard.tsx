@@ -3,6 +3,7 @@ import { LayoutChangeEvent, Text, TouchableOpacity, View } from "react-native"
 import { moderateScale, ScaledSheet } from "react-native-size-matters"
 import { useTranslation } from "react-i18next"
 import { Ionicons } from "@expo/vector-icons"
+import useAuthStore from "@/store/useAuthStore"
 import { palette, TYPO } from "@/theme"
 import { stripHtml } from "@/utils/helpers"
 import { MyLockReason, MyQuestionState } from "../configs/enums"
@@ -66,6 +67,7 @@ const MyWrongNoteQuestionCard = ({
     onLayoutQuestion
 }: Props) => {
     const { t } = useTranslation()
+    const isParentMode = useAuthStore(state => !!state.parentViewMode?.isActive)
     const look = stateLook(q.state)
 
     const notes = useMemo(
@@ -142,7 +144,13 @@ const MyWrongNoteQuestionCard = ({
     const renderActions = (
         action: MyNoteAction,
         note: MyNoteResponse | undefined
-    ) => <>{actionButtons(action).map(a => renderButton(a, note))}</>
+    ) => (
+        <>
+            {actionButtons(action)
+                .filter(a => !isParentMode || a === "view")
+                .map(a => renderButton(a, note))}
+        </>
+    )
 
     const renderReject = (m: {
         reviewerName: string | null
@@ -305,21 +313,23 @@ const MyWrongNoteQuestionCard = ({
 
             <View style={styles.actions}>
                 {multiNote ? null : renderActions(mainAction, repNote)}
-                {showAddNote ? renderButton("addNote", undefined) : null}
-                <TouchableOpacity
-                    activeOpacity={0.7}
-                    onPress={() => onAsk(q)}
-                    style={styles.ask}
-                >
-                    <Ionicons
-                        name="chatbubble-ellipses-outline"
-                        size={16}
-                        color={palette.grey[500]}
-                    />
-                    <Text style={styles.askText}>
-                        {t("mywrongnote_action_ask")}
-                    </Text>
-                </TouchableOpacity>
+                {!isParentMode && showAddNote ? renderButton("addNote", undefined) : null}
+                {!isParentMode ? (
+                    <TouchableOpacity
+                        activeOpacity={0.7}
+                        onPress={() => onAsk(q)}
+                        style={styles.ask}
+                    >
+                        <Ionicons
+                            name="chatbubble-ellipses-outline"
+                            size={16}
+                            color={palette.grey[500]}
+                        />
+                        <Text style={styles.askText}>
+                            {t("mywrongnote_action_ask")}
+                        </Text>
+                    </TouchableOpacity>
+                ) : null}
             </View>
         </View>
     )

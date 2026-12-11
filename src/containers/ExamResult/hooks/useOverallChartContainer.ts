@@ -17,6 +17,7 @@ type Props = {
     isGetDataResult?: boolean
     useBundle?: boolean
     preloaded?: OverallExamResultResponse | null
+    idLinkAccount?: number
 }
 
 const useOverallChartContainer = ({
@@ -26,7 +27,8 @@ const useOverallChartContainer = ({
     chapterId,
     isGetDataResult = true,
     useBundle = false,
-    preloaded
+    preloaded,
+    idLinkAccount
 }: Props) => {
     const { t } = useTranslation()
     const [isLoading, setLoading] = useState<boolean>(false)
@@ -43,22 +45,19 @@ const useOverallChartContainer = ({
     // Fetch mode: the screen can stay mounted (tab route), so another exam or attempt drops the previous chart and refetches
     useEffect(() => {
         if (!useBundle) setOverallData(undefined)
-    }, [examCode, studentExamSessionId])
+    }, [examCode, studentExamSessionId, idLinkAccount])
 
     useEffect(() => {
         if (useBundle) return
         // A response for previous params (exam or attempt changed meanwhile) is dropped
         let cancelled = false
         const fetchData = async () => {
-            if (checkData(overallData) || !isGetDataResult) return
+            if (chapterId || !examCode || checkData(overallData) || !isGetDataResult) return
             setLoading(true)
             try {
-                if (chapterId) return
-                else {
-                    const res = await getOverallResultsApi(examCode, +(studentExamSessionId || 0))
+                const res = await getOverallResultsApi(examCode, +(studentExamSessionId || 0))
 
-                    if (!cancelled) setOverallData(res.data)
-                }
+                if (!cancelled) setOverallData(res.data)
             } catch (error) {
                 console.log(error)
             }
@@ -68,7 +67,7 @@ const useOverallChartContainer = ({
         return () => {
             cancelled = true
         }
-    }, [useBundle, examCode, code, studentExamSessionId, isGetDataResult, JSON.stringify(overallData)])
+    }, [useBundle, examCode, code, studentExamSessionId, idLinkAccount, isGetDataResult, JSON.stringify(overallData)])
 
     const myData = useMemo(() => {
         if (!overallData || !overallData.data[0]) return [0, 0, 0, 0, 0, 0]

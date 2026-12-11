@@ -15,6 +15,7 @@ type Props = {
     isGetDataResult?: boolean
     useBundle?: boolean
     preloaded?: OverallCategoryData[] | null
+    idLinkAccount?: number
 }
 
 const useCategoriesOverallChartContainer = ({
@@ -25,7 +26,8 @@ const useCategoriesOverallChartContainer = ({
     useSubcategories = false,
     isGetDataResult = true,
     useBundle = false,
-    preloaded
+    preloaded,
+    idLinkAccount
 }: Props) => {
     const [isLoading, setLoading] = useState<boolean>(false)
     const [overallData, setOverallData] = useState<OverallCategoryData[]>([])
@@ -47,7 +49,7 @@ const useCategoriesOverallChartContainer = ({
     // Fetch mode: the screen can stay mounted (tab route), so another exam or attempt drops the previous chart and refetches
     useEffect(() => {
         if (!useBundle) setOverallData([])
-    }, [examCode, studentExamSessionId])
+    }, [examCode, studentExamSessionId, idLinkAccount])
 
     useEffect(() => {
         if (useBundle) return
@@ -55,13 +57,14 @@ const useCategoriesOverallChartContainer = ({
         let cancelled = false
         const fetchData = async () => {
             if (
+                chapterId ||
+                !examCode ||
                 (useSubcategories && !examResultData) ||
                 checkData(overallData) ||
                 !isGetDataResult
             ) return
             setLoading(true)
             try {
-                if (chapterId) return
                 const res = await getOverallCategoriesResultsApi(examCode, +(studentExamSessionId || 0), useSubcategories)
                 if (!cancelled) setOverallData(res.data?.data?.slice(0, 6) ?? [])
             } catch (error) {
@@ -73,7 +76,7 @@ const useCategoriesOverallChartContainer = ({
         return () => {
             cancelled = true
         }
-    }, [useBundle, useSubcategories, examCode, isGetDataResult, examResultData?.type, studentExamSessionId, examResultData?.examSessionId, JSON.stringify(overallData)])
+    }, [useBundle, useSubcategories, examCode, isGetDataResult, examResultData?.type, studentExamSessionId, examResultData?.examSessionId, idLinkAccount, JSON.stringify(overallData)])
 
     const myData = useMemo(() => {
         if (!overallData?.length) return [0, 0, 0, 0, 0, 0]

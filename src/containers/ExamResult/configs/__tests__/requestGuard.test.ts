@@ -17,6 +17,11 @@ test('a response for a previous attempt is not current', () => {
 test('a response for another exam is not current', () => {
   expect(isSameResultRequest({ ...args, examCode: 'EX2' }, args)).toBe(false)
 })
+test('linked account switches distinguish requests', () => {
+  expect(isSameResultRequest({ ...args, idLinkAccount: 10 }, { ...args, idLinkAccount: 20 })).toBe(false)
+  expect(resultRequestKey({ ...args, idLinkAccount: 10 })).not.toBe(resultRequestKey({ ...args, idLinkAccount: 20 }))
+  expect(resultRequestKey({ ...args, idLinkAccount: 10 })).toBe(resultRequestKey({ ...args, idLinkAccount: 10 }))
+})
 test('textbook params are compared too', () => {
   const tb = { ...args, examCode: '', studentExamSessionId: '', chapterId: 7, textbookId: 3, date: '2026-11-10' }
   expect(isSameResultRequest(tb, { ...tb })).toBe(true)

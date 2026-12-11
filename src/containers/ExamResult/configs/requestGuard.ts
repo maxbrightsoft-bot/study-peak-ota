@@ -6,6 +6,7 @@ export type ExamResultRequestArgs = {
   chapterId?: number
   textbookId?: number
   date?: string
+  idLinkAccount?: number
 }
 
 /** Whether two fetches ask for the same result (null = nothing in flight). */
@@ -18,11 +19,12 @@ export const isSameResultRequest = (
   a.studentExamSessionId === b.studentExamSessionId &&
   a.chapterId === b.chapterId &&
   a.textbookId === b.textbookId &&
-  a.date === b.date
+  a.date === b.date &&
+  a.idLinkAccount === b.idLinkAccount
 
 /** Stable key of a request's args (latest started sequence number is kept per key). */
 export const resultRequestKey = (a: ExamResultRequestArgs): string =>
-  JSON.stringify([a.examCode, a.studentExamSessionId, a.chapterId ?? null, a.textbookId ?? null, a.date ?? null])
+  JSON.stringify([a.examCode, a.studentExamSessionId, a.chapterId ?? null, a.textbookId ?? null, a.date ?? null, a.idLinkAccount ?? null])
 
 export type ExamResultRequest = { seq: number; args: ExamResultRequestArgs }
 

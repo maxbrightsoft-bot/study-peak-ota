@@ -53,7 +53,7 @@ const SlideDrawerRoot: React.FC<SlideDrawerProps> = ({
 
   const backdropOpacity = useRef(new Animated.Value(0)).current
 
-  const [isScreenFocused, setIsScreenFocused] = useState(() => navigation?.isFocused() ?? true)
+  const [mounted, setMounted] = useState(visible)
 
   useEffect(() => {
     if (!visible && !mounted) {
@@ -73,7 +73,7 @@ const SlideDrawerRoot: React.FC<SlideDrawerProps> = ({
   }, [visible, onClose, navigation])
 
   useEffect(() => {
-    if (effectiveVisible) {
+    if (visible) {
       setMounted(true)
     }
 
@@ -84,20 +84,20 @@ const SlideDrawerRoot: React.FC<SlideDrawerProps> = ({
         useNativeDriver: true
       }),
       Animated.timing(backdropOpacity, {
-        toValue: effectiveVisible ? 0.5 : 0,
+        toValue: visible ? 0.5 : 0,
         duration: 300,
         useNativeDriver: false
       })
     ]).start()
 
-    if (!effectiveVisible) {
+    if (!visible) {
       const timeout = setTimeout(() => {
         setMounted(false)
       }, 300)
 
       return () => clearTimeout(timeout)
     }
-  }, [effectiveVisible, position])
+  }, [visible, position])
 
   if (!mounted) return null
 

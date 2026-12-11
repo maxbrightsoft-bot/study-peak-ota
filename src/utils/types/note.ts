@@ -106,4 +106,5 @@ export interface NoteSearchQuery extends BaseSearchQuery<NoteSortColumn> {
   endDate?: string
   hasIncorrectOrImage?: boolean
   questionId?: number
+  idLinkAccount?: number
 }

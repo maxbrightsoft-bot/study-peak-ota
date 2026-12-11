@@ -12,6 +12,7 @@ type Props = {
     isGetDataResult?: boolean
     useBundle?: boolean
     preloaded?: QuestionTimeCategoryData[] | null
+    idLinkAccount?: number
 }
 
 const useOverallTimeChartContainer = ({
@@ -20,7 +21,8 @@ const useOverallTimeChartContainer = ({
     chapterId,
     isGetDataResult = true,
     useBundle = false,
-    preloaded
+    preloaded,
+    idLinkAccount
 }: Props) => {
     const [isLoading, setLoading] = useState<boolean>(false)
     const [categories, setCategories] = useState<QuestionTimeCategoryData[]>([])
@@ -34,22 +36,19 @@ const useOverallTimeChartContainer = ({
     // Fetch mode: the screen can stay mounted (tab route), so another exam or attempt drops the previous chart and refetches
     useEffect(() => {
         if (!useBundle) setCategories([])
-    }, [examCode, studentExamSessionId])
+    }, [examCode, studentExamSessionId, idLinkAccount])
 
     useEffect(() => {
         if (useBundle) return
         // A response for previous params (exam or attempt changed meanwhile) is dropped
         let cancelled = false
         const fetchData = async () => {
-            if (checkData(categories) || !isGetDataResult) return
+            if (chapterId || !examCode || checkData(categories) || !isGetDataResult) return
             setLoading(true)
             try {
-                if (chapterId) return
-                else {
-                    const res = await getQuestionTimeCategoriesResultsApi(examCode, +(studentExamSessionId || 0))
-                        
-                    if (!cancelled) setCategories(res.data?.data ?? [])
-                }
+                const res = await getQuestionTimeCategoriesResultsApi(examCode, +(studentExamSessionId || 0))
+                    
+                if (!cancelled) setCategories(res.data?.data ?? [])
             } catch (error) {
                 console.log(error)
             }
@@ -59,7 +58,7 @@ const useOverallTimeChartContainer = ({
         return () => {
             cancelled = true
         }
-    }, [useBundle, examCode, isGetDataResult, JSON.stringify(categories), studentExamSessionId])
+    }, [useBundle, examCode, isGetDataResult, JSON.stringify(categories), studentExamSessionId, idLinkAccount])
     return useMemo(() => ({
         isLoading,
         categories

@@ -25,6 +25,7 @@ import { isDemoMode } from '@/demoData/mockInterceptor'
 import { removeLegacyGuestSession } from '@/containers/GuestExam/utils/guestSession'
 import { startOfflineSyncListener } from '@/services/offlineSync'
 import { TRUSTED_WEB_HOSTS } from '@/utils/constants/trustedHosts'
+import { isExamResultDeepLinkPath, resolveExamResultTarget } from './examResultLinking'
 
 const Stack = createNativeStackNavigator()
 
@@ -121,14 +122,12 @@ const linking: any = {
         }]
       }
     }
-    if (path.includes('student/exam-results') || path.includes('student/exam-result')) {
+    if (isExamResultDeepLinkPath(path)) {
       const user = useAuthStore.getState().user
-      const state = defaultGetStateFromPath(path, options)
+      const { targetScreen, normalizedPath } = resolveExamResultTarget(path)
+      const state = defaultGetStateFromPath(normalizedPath, options)
       const authRoute = state?.routes?.find((r: any) => r.name === MainRoutes.AuthStack)
       const mainTabsRoute = (authRoute?.state as any)?.routes?.find((r: any) => r.name === Routes.Auth.MainTabs)
-
-      const isExamResultRoute = path.includes('student/exam-results/details') || path.includes('student/exam-result')
-      const targetScreen = isExamResultRoute ? Routes.Auth.ExamResult : Routes.Auth.ExamResultList
 
       const examRoute = (mainTabsRoute?.state as any)?.routes?.find((r: any) => r.name === targetScreen)
       const params = examRoute?.params

@@ -20,6 +20,24 @@ export const useAcademyDeepLink = (targetRoute: string, targetDomain?: string) =
   const setLoadingWithoutOverlay = useAuthStore(state => state.setLoadingWithoutOverlay)
   const setSelectAcademy = useAuthStore(state => state.setSelectAcademy)
   const { handleLoginAccessToken } = useLogin()
+  const isCheckLinkAccountParam =
+    route?.params?.isCheckLinkAccount === 'true' || route?.params?.isCheckLinkAccount === true
+  const paramIdSuperStudent = route?.params?.idSuperStudent || route?.params?.studentId
+  const parentViewMode = useAuthStore(state => state.parentViewMode)
+  const syncScopeKey = targetDomain
+    ? `${targetDomain}|${isCheckLinkAccountParam ? 1 : 0}|${paramIdSuperStudent ?? ''}`
+    : ''
+  const [settledSyncKey, setSettledSyncKey] = useState<string>('')
+  const needsAcademyOrStudentSync = Boolean(
+    targetDomain &&
+    (user?.academyDomain !== targetDomain ||
+      (isCheckLinkAccountParam &&
+        !!paramIdSuperStudent &&
+        (!parentViewMode?.isActive ||
+          !parentViewMode?.linkId ||
+          parentViewMode?.studentSuperId !== Number(paramIdSuperStudent) ||
+          parentViewMode?.studentAcademyDomain !== targetDomain)))
+  )
   const [isReady, setIsReady] = useState<boolean>(!targetDomain)
 
   const exitDemoMode = async () => {
@@ -115,14 +133,12 @@ export const useAcademyDeepLink = (targetRoute: string, targetDomain?: string) =
 
   useFocusEffect(
     useCallback(() => {
+      const currentSyncKey = syncScopeKey
+      let cancelled = false
+
       const checkAndSwitchDomain = async () => {
         if (!targetDomain) {
-          return
-        }
-
-        const isDemo = (await getDataStorage(DEMO_MODE_STORAGE_KEY)) === 'true'
-        if (isDemo) {
-          await exitDemoMode()
+          setIsReady(true)
           return
         }
 
@@ -132,6 +148,30 @@ export const useAcademyDeepLink = (targetRoute: string, targetDomain?: string) =
         const studentName = route?.params?.name || route?.params?.studentName
         const studentEmail = route?.params?.email || route?.params?.studentEmail
         const studentAvatar = route?.params?.avatar || route?.params?.studentAvatar
+
+        const initialAuthState = useAuthStore.getState()
+        const needsSyncNow =
+          initialAuthState.user?.academyDomain !== targetDomain ||
+          (isCheckLinkAccount &&
+            !!idSuperStudent &&
+            (!initialAuthState.parentViewMode?.isActive ||
+              !initialAuthState.parentViewMode?.linkId ||
+              initialAuthState.parentViewMode?.studentSuperId !== Number(idSuperStudent) ||
+              initialAuthState.parentViewMode?.studentAcademyDomain !== targetDomain))
+
+        if (needsSyncNow) {
+          setIsReady(false)
+        }
+
+        const isDemo = (await getDataStorage(DEMO_MODE_STORAGE_KEY)) === 'true'
+        if (isDemo) {
+          await exitDemoMode()
+          if (!cancelled) {
+            setSettledSyncKey(currentSyncKey)
+            setIsReady(true)
+          }
+          return
+        }
 
         const redirectToConfirm = () => {
           useAuthStore.getState().setPendingRedirectUrl(null, null)
@@ -244,16 +284,27 @@ export const useAcademyDeepLink = (targetRoute: string, targetDomain?: string) =
         } catch (error) {
           toast.error(getErrorMessage(t, error))
         } finally {
-          setIsReady(true)
+          if (!cancelled) {
+            setSettledSyncKey(currentSyncKey)
+            setIsReady(true)
+          }
         }
       }
 
       checkAndSwitchDomain()
-    }, [targetDomain, user?.academyDomain, route?.params])
+      return () => {
+        cancelled = true
+        setSettledSyncKey('')
+      }
+    }, [targetDomain, user?.academyDomain, route?.params, syncScopeKey])
   )
 
+  const effectiveIsReady = !targetDomain
+    ? true
+    : isReady && (!needsAcademyOrStudentSync || settledSyncKey === syncScopeKey)
+
   return {
-    isReady,
+    isReady: effectiveIsReady,
     handleSwitchAcademy
   }
 }

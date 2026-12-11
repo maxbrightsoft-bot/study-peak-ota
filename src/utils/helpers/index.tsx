@@ -422,22 +422,28 @@ export const checkIsParentMode = (): boolean => {
   return false
 }
 
+export const resolveIdLinkAccount = (
+  user?: { academyDomain?: string | null; isLearningSpace?: boolean } | null,
+  parentViewMode?: { isActive?: boolean; linkId?: number | null } | null,
+  getStudySpaceStudentId?: () => number | undefined
+): number | undefined => {
+  const isStudySpace = !user?.academyDomain || !!user?.isLearningSpace
+  if (isStudySpace) {
+    return getStudySpaceStudentId?.() ?? undefined
+  }
+  return (parentViewMode?.isActive && parentViewMode?.linkId) ? parentViewMode.linkId : undefined
+}
+
 export const getIdLinkAccount = (): number | undefined => {
   const state = useAuthStore.getState()
-  const user = state.user
-  const isStudySpace = !user?.academyDomain || user?.isLearningSpace
-
-  if (isStudySpace) {
+  return resolveIdLinkAccount(state.user, state.parentViewMode, () => {
     try {
       const useAccountLinkingStore = require('@/store/useAccountLinkingStore').default
       return useAccountLinkingStore.getState().studySpaceSelectedStudent?.id ?? undefined
     } catch {
       return undefined
     }
-  }
-
-  const parentViewMode = state.parentViewMode
-  return (parentViewMode?.isActive && parentViewMode?.linkId) ? parentViewMode.linkId : undefined
+  })
 }
 
 export const getIdLinkAccountForPopQuiz = (): number | undefined => {

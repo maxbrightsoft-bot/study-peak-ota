@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
@@ -69,6 +69,22 @@ const withMultiStudentSessionExamResult = <P extends object>(
     const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
     const [page, setPage] = useState<number>(0);
     const [totalItems, setTotalItems] = useState<number | null>(null);
+    const loadSeqRef = useRef(0);
+
+    const deepLinkScopeKey = useMemo(
+      () =>
+        `${isMultiSessionMode}|${paramDomain ?? ""}|${route?.params?.idSuperStudent ?? route?.params?.studentId ?? ""}|${studentExamSessionIds.join(",")}`,
+      [isMultiSessionMode, paramDomain, route?.params?.idSuperStudent, route?.params?.studentId, studentExamSessionIds]
+    );
+    const [shownScopeKey, setShownScopeKey] = useState(deepLinkScopeKey);
+    if (shownScopeKey !== deepLinkScopeKey) {
+      loadSeqRef.current += 1;
+      setShownScopeKey(deepLinkScopeKey);
+      setSessions(null);
+      setSelectedSession(null);
+      setTotalItems(null);
+      setPage(0);
+    }
 
     const hasMore = useMemo(() => {
       if (!sessions) return false;
@@ -147,6 +163,7 @@ const withMultiStudentSessionExamResult = <P extends object>(
           return;
         }
 
+        const reqId = ++loadSeqRef.current;
         const isInitial = pageToLoad === 0;
         if (isInitial) {
           setLoading(true);
@@ -159,6 +176,7 @@ const withMultiStudentSessionExamResult = <P extends object>(
             page: pageToLoad,
             limit: PAGE_SIZE,
           });
+          if (reqId !== loadSeqRef.current) return;
 
           const {
             items = [],
@@ -198,6 +216,7 @@ const withMultiStudentSessionExamResult = <P extends object>(
             });
           }
         } catch (error) {
+          if (reqId !== loadSeqRef.current) return;
           console.error(
             "[withMultiStudentSessionExamResult] Error loading sessions:",
             error
@@ -207,10 +226,12 @@ const withMultiStudentSessionExamResult = <P extends object>(
             setTotalItems(0);
           }
         } finally {
-          if (isInitial) {
-            setLoading(false);
-          } else {
-            setIsLoadingMore(false);
+          if (reqId === loadSeqRef.current) {
+            if (isInitial) {
+              setLoading(false);
+            } else {
+              setIsLoadingMore(false);
+            }
           }
         }
       },
@@ -294,8 +315,8 @@ const withMultiStudentSessionExamResult = <P extends object>(
     const handleSelectSession = useCallback(
       (session: ExamSessionResponse) => {
         const currentId =
-          selectedSession?.studentExamSessionId;
-        const nextId = session.studentExamSessionId;
+          selectedSession?.studentExamSessionId ?? selectedSession?.id;
+        const nextId = session.studentExamSessionId ?? session.id;
         if (currentId === nextId) return;
 
         setLoading(true);
@@ -338,7 +359,7 @@ const withMultiStudentSessionExamResult = <P extends object>(
             onClose={() => setIsSheetVisible(false)}
             sessions={sessions || []}
             selectedStudentExamSessionId={
-              selectedSession?.studentExamSessionId
+              selectedSession?.studentExamSessionId ?? selectedSession?.id
             }
             onSelectSession={handleSelectSession}
             onLoadMore={handleLoadMore}

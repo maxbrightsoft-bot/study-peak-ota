@@ -1,8 +1,9 @@
-﻿import { palette, TYPO } from '@/theme'
+import { palette, TYPO } from '@/theme'
 import { Action, NoteResponse, Question, RestartTextbookRequest } from '@/utils/types'
 import { FontAwesome, FontAwesome5, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Platform, Pressable, Text, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, Platform, Pressable, StatusBar, Text, TouchableOpacity, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ScaledSheet } from 'react-native-size-matters'
 import { ExamStatusView } from '@/utils/enums'
 import ExamMyAnswer from '@/containers/MyAnswer/views/ExamMyAnswer'
@@ -66,6 +67,8 @@ type Props = {
 }
 
 const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed, customHeader }: Props) => {
+  const insets = useSafeAreaInsets()
+  const topInset = Math.max(insets?.top || 0, Platform.OS === 'android' ? (StatusBar.currentHeight || 0) : 0)
   const isParentMode = !!useAuthStore(state => state.parentViewMode?.isActive)
   // Both chapter and textbook results share the same textbook UI branches
   const chapterId = chapterIdProp || textbookId
@@ -435,7 +438,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     setSelectedNoteView(undefined)
   }
 
-  const { useBundle, overallBundle } = examResultData
+  const { useBundle, overallBundle, idLinkAccount } = examResultData
 
   const overallChartContainer = useOverallChartContainer({
     examCode: examCode ?? '',
@@ -443,7 +446,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     code: code ?? '',
     chapterId: chapterId ?? 0,
     useBundle,
-    preloaded: overallBundle?.overall
+    preloaded: overallBundle?.overall,
+    idLinkAccount
   })
 
   const categoriesOverallChartContainer = useCategoriesOverallChartContainer({
@@ -452,7 +456,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     studentExamSessionId,
     chapterId: chapterId ?? 0,
     useBundle,
-    preloaded: overallBundle?.overallCategories
+    preloaded: overallBundle?.overallCategories,
+    idLinkAccount
   })
 
   const subcategoriesOverallChartContainer = useCategoriesOverallChartContainer({
@@ -462,7 +467,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     chapterId: chapterId ?? 0,
     useSubcategories: true,
     useBundle,
-    preloaded: overallBundle?.overallSubcategories
+    preloaded: overallBundle?.overallSubcategories,
+    idLinkAccount
   })
 
   const questionTypesOverallChartContainer = useQuestionTypesOverallChartContainer({
@@ -471,7 +477,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     studentExamSessionId,
     chapterId: chapterId ?? 0,
     useBundle,
-    preloaded: overallBundle?.overallQuestionTypes
+    preloaded: overallBundle?.overallQuestionTypes,
+    idLinkAccount
   })
 
   const overallTimeChartContainer = useOverallTimeChartContainer({
@@ -479,7 +486,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     studentExamSessionId,
     chapterId: chapterId ?? 0,
     useBundle,
-    preloaded: overallBundle?.questionTimes
+    preloaded: overallBundle?.questionTimes,
+    idLinkAccount
   })
 
   const noteItemActions: Action<NoteResponse>[] = isParentMode
@@ -570,12 +578,40 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
 
   const isPending =
     showPendingLoader && !chapterId && !!(examCode || code) && !resultData && !examResultData.errorMessage
+  const hasPendingError =
+    showPendingLoader && !chapterId && !resultData && !textbookResult && !!examResultData.errorMessage
 
   return (
     <>
     {isPending && (
       <View style={styles.pending} testID="exam-result-pending">
         <ActivityIndicator size="large" color={palette.main[500]} />
+      </View>
+    )}
+    {hasPendingError && (
+      <View
+        style={[
+          styles.pendingErrorContainer,
+          { paddingTop: topInset, paddingBottom: insets?.bottom || 0 }
+        ]}
+        testID="exam-result-error"
+      >
+        {customHeader ? (
+          customHeader
+        ) : (
+          <View style={styles.header}>
+            <TouchableOpacity style={styles.backButton} onPress={onClose}>
+              <Ionicons name="chevron-back-outline" size={24} color={palette.grey[700]} />
+            </TouchableOpacity>
+            <View>
+              <Text style={{ fontSize: 16, fontWeight: '600', color: '#222222' }}>{t('exam_results')}</Text>
+            </View>
+            <View style={styles.backButton} />
+          </View>
+        )}
+        <View style={styles.pending}>
+          <Text style={styles.pendingErrorText}>{examResultData.errorMessage}</Text>
+        </View>
       </View>
     )}
     <SlideDrawerRoot visible={isScreenFocused && (!!resultData || !!textbookResult)} onClose={onClose} backgroundColor={palette.grey[100]}>
@@ -861,7 +897,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
             />
           </View>
         )}
-        {FEATURE_MYWRONGNOTE && isStudent && !chapterId && !!resultData?.examSessionId && !isWrongNoteHandover && (
+        {FEATURE_MYWRONGNOTE && !chapterId && !!resultData?.examSessionId && !isWrongNoteHandover && (
           <TouchableOpacity
             style={styles.wrongNoteLink}
             activeOpacity={0.8}
@@ -877,7 +913,18 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
             <Text style={styles.wrongNoteLinkText}>{t('mywrongnote_open_hub')}</Text>
           </TouchableOpacity>
         )}
-        <View style={styles.contentContainer}>{renderBody()}</View>
+        <View
+          style={[
+            styles.contentContainer,
+            FEATURE_MYWRONGNOTE &&
+              !chapterId &&
+              !!resultData?.examSessionId &&
+              !isWrongNoteHandover &&
+              styles.contentContainerWithWrongNote
+          ]}
+        >
+          {renderBody()}
+        </View>
       </View>
       {!isParentMode && !!textbookResult && (
         <View style={styles.bottomBar}>
@@ -1002,12 +1049,22 @@ const styles = ScaledSheet.create({
     justifyContent: 'center',
     backgroundColor: palette.common.white
   },
+  pendingErrorContainer: {
+    flex: 1,
+    backgroundColor: palette.common.white
+  },
+  pendingErrorText: {
+    color: palette.grey[600],
+    fontSize: '15@ms',
+    textAlign: 'center',
+    paddingHorizontal: '24@ms'
+  },
   wrongNoteLink: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: '6@ms',
     marginHorizontal: '20@ms',
-    marginBottom: '8@ms',
+    marginTop: '10@ms',
     paddingVertical: '10@ms',
     paddingHorizontal: '12@ms',
     borderRadius: '10@ms',
@@ -1147,6 +1204,9 @@ const styles = ScaledSheet.create({
     padding: '20@ms',
     backgroundColor: palette.grey[100],
     paddingBottom: '40@ms'
+  },
+  contentContainerWithWrongNote: {
+    paddingTop: '10@ms'
   },
   bottomBar: {
     borderTopWidth: '1@ms',

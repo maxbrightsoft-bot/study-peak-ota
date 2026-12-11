@@ -30,7 +30,6 @@ const AcademyView = () => {
   const { t } = useTranslation()
   const { contentMaxWidth } = useResponsive()
   const selectedAcademy = useAuthStore(state => state.selectedAcademy)
-  const isStudent = checkIsStudent();
   const isParentMode = !!useAuthStore(state => state.parentViewMode?.isActive)
   const {
     open,
@@ -103,7 +102,7 @@ const AcademyView = () => {
             <StudyTimerCard />
           </View>
 
-          {FEATURE_MYWRONGNOTE && isStudent && (
+          {FEATURE_MYWRONGNOTE && (
             <View style={{ marginBottom: 20 }}>
               <MyWrongNoteCard />
             </View>
