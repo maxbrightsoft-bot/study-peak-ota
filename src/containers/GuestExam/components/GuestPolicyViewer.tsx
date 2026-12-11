@@ -1,7 +1,7 @@
 import React, { FC, useEffect, useState } from 'react'
 import { Pressable, ScrollView, Text, TouchableOpacity, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
-import { Ionicons } from '@expo/vector-icons'
+import GuestIcon from './GuestIcon'
 import { ScaledSheet } from 'react-native-size-matters'
 import { palette, TYPO } from '@/theme'
 import SlideDrawerRoot from '@/components/ModalBase/SlideDrawerRoot'
@@ -35,7 +35,7 @@ const GuestPolicyViewer: FC<Props> = ({ open, onClose }) => {
     <SlideDrawerRoot visible={open} onClose={onClose}>
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={onClose} accessibilityRole="button" accessibilityLabel={t('back')}>
-          <Ionicons name="chevron-back-outline" size={24} color={palette.grey[900]} />
+          <GuestIcon name="chevron-back-outline" size={24} color={palette.grey[900]} />
         </TouchableOpacity>
         <Text style={styles.headerTitle} numberOfLines={1}>
           {t('guest_consent_title')}

@@ -8,6 +8,7 @@ import {
   GuestLateAnswersRequest,
   GuestLateAnswersTarget,
   GuestResultResponse,
+  GuestRetakeResponse,
   GuestResumeResponse,
   GuestStartRequest,
   GuestStartResponse
@@ -39,9 +40,11 @@ export const getGuestAcademyByIdApi = (id: number) =>
     guestPublic: true
   })
 
-export const getGuestExamApi = (academy: GuestAcademy, code: string) =>
+// `deviceKey` is only passed when this device already has one: with it a closed code refuses a device that has no
+// attempt there (403 ExamCodeClosed); without it the BE answers as before. Never log it.
+export const getGuestExamApi = (academy: GuestAcademy, code: string, deviceKey?: string) =>
   api.get<GuestExamInfo>(`${GUEST_EXAM_URL}/${encodeURIComponent(code)}`, {
-    headers: academyHeaders(academy),
+    headers: deviceKey ? { ...academyHeaders(academy), 'X-Guest-Device-Key': deviceKey } : academyHeaders(academy),
     guestPublic: true
   })
 
@@ -56,13 +59,22 @@ export const resumeGuestExamApi = (academy: GuestAcademy, code: string, deviceKe
   api.post<GuestResumeResponse>(
     `${GUEST_EXAM_URL}/${encodeURIComponent(code)}/resume`,
     { deviceKey },
-    { headers: academyHeaders(academy), guestPublic: true }
+    { headers: academyHeaders(academy), guestPublic: true, timeout: GUEST_REQUEST_TIMEOUT_MS }
   )
 
 // Guest-token routes: the interceptor adds the guest token and academy header while the session is active.
 export const joinGuestExamApi = (code: string) => api.post(`${EXAM_SESSION_URL}/${encodeURIComponent(code)}/join`, null, { timeout: GUEST_REQUEST_TIMEOUT_MS })
 
-export const getGuestResultApi = () => api.get<GuestResultResponse>(`${GUEST_EXAM_URL}/result`)
+export const getGuestResultApi = (config?: { guestIgnoreUnauthorized?: boolean }) =>
+  api.get<GuestResultResponse>(`${GUEST_EXAM_URL}/result`, { timeout: GUEST_REQUEST_TIMEOUT_MS, ...config })
+
+/** Starts the next attempt. The token it is called with is revoked: replace it with the returned one. */
+export const retakeGuestExamApi = () =>
+  api.post<GuestRetakeResponse>(`${GUEST_EXAM_URL}/retake`, null, { timeout: GUEST_REQUEST_TIMEOUT_MS })
+
+/** Chooses the attempt that counts for the score. */
+export const selectGuestAttemptApi = (studentExamSessionId: number) =>
+  api.post(`${GUEST_EXAM_URL}/select`, { studentExamSessionId }, { timeout: GUEST_REQUEST_TIMEOUT_MS })
 
 /**
  * Leaving the result. The session is passed in because it is cleared right after this call (before the
@@ -79,7 +91,9 @@ export const flushGuestAnswersApi = (session: GuestSession, body: unknown) =>
   api.post(`${EXAM_SESSION_URL}/${session.code}/answer`, body, {
     guestSession: session,
     guestIgnoreUnauthorized: true,
-    timeout: GUEST_BACKUP_FLUSH_TIMEOUT_MS
+    timeout: GUEST_BACKUP_FLUSH_TIMEOUT_MS,
+    // Pinned to this attempt: if the teacher deleted it, the answers are refused instead of landing in another one.
+    ...(session.studentExamSessionId ? { params: { studentExamSessionId: session.studentExamSessionId } } : {})
   })
 
 /**

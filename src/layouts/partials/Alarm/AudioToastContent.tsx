@@ -208,6 +208,20 @@ const AudioToastContent: FC<Props> = ({ soundRef, audioSrc, toastId, alarm, rema
 
 export default AudioToastContent
 
+// The library's toast is one line in a fixed 60px box, which cuts long messages
+const MULTILINE_TOAST = {
+  text1NumberOfLines: 4,
+  text2NumberOfLines: 4,
+  contentContainerStyle: { paddingVertical: 10 }
+}
+
+// Passing style replaces each type's own, so it must repeat the border color
+const getToastStyle = (borderLeftColor: string) => ({
+  height: 'auto' as const,
+  minHeight: 60,
+  borderLeftColor
+})
+
 export const audioToastConfig = {
   success: (props: any) => (
     <View
@@ -216,7 +230,7 @@ export const audioToastConfig = {
         elevation: 99999
       }}
     >
-      <SuccessToast {...props} />
+      <SuccessToast {...props} {...MULTILINE_TOAST} style={getToastStyle('#69C779')} />
     </View>
   ),
   error: (props: any) => (
@@ -226,7 +240,7 @@ export const audioToastConfig = {
         elevation: 99999
       }}
     >
-      <ErrorToast {...props} />
+      <ErrorToast {...props} {...MULTILINE_TOAST} style={getToastStyle('#FE6301')} />
     </View>
   ),
   info: (props: any) => (
@@ -236,7 +250,7 @@ export const audioToastConfig = {
         elevation: 99999
       }}
     >
-      <InfoToast {...props} />
+      <InfoToast {...props} {...MULTILINE_TOAST} style={getToastStyle('#87CEFA')} />
     </View>
   ),
   warning: (props: any) => (
@@ -246,7 +260,7 @@ export const audioToastConfig = {
         elevation: 99999
       }}
     >
-      <BaseToast {...props} />
+      <BaseToast {...props} {...MULTILINE_TOAST} style={getToastStyle('#D8D8D8')} />
     </View>
   ),
   audio: ({ props }: any) => {

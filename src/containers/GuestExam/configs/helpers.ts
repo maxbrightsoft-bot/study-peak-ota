@@ -1,6 +1,14 @@
 import { TFunction } from 'i18next'
 import { getErrorMessage } from '@/utils/helpers'
-import { GUEST_CODE_LENGTH, GUEST_ERROR_KEYS } from './constants'
+import {
+  GUEST_ATTEMPT_CLOSED,
+  GUEST_CODE_LENGTH,
+  GUEST_ERROR_KEYS,
+  GUEST_RETAKE_MAX_RETRIES,
+  GUEST_RETAKE_PENDING,
+  GUEST_RETAKE_JITTER_MS,
+  GUEST_RETAKE_RETRY_MS
+} from './constants'
 import { GuestAcademy } from './types'
 
 type Translate = TFunction<'translation', undefined>
@@ -90,7 +98,48 @@ export const getGuestErrorMessage = (t: Translate, error: unknown) => {
   if (status === 401) return t('guest_session_ended')
   const code = (error as { response?: { data?: { message?: unknown } } })?.response?.data?.message
   if (typeof code === 'string' && GUEST_ERROR_KEYS[code]) return t(GUEST_ERROR_KEYS[code])
-  return getErrorMessage(t, error)
+  // Called first: it also reports the error, and answers '' for a silent one.
+  const message = getErrorMessage(t, error)
+  const { isAxiosError, response } = (error ?? {}) as { isAxiosError?: boolean; response?: unknown }
+  return message && isAxiosError && !response ? t('check_network_and_try_again') : message
+}
+
+/** Start refused because the last attempt is over (409), but the server allows another one. */
+export const getGuestRetakeOffer = (error: unknown): { attemptNumber: number } | undefined => {
+  if (getGuestErrorStatus(error) !== 409) return undefined
+  const data = (error as { response?: { data?: { message?: unknown; canRetake?: unknown; nextAttemptNumber?: unknown } } }).response?.data
+  if (data?.message !== GUEST_ATTEMPT_CLOSED || data.canRetake !== true) return undefined
+  return typeof data.nextAttemptNumber === 'number' ? { attemptNumber: data.nextAttemptNumber } : undefined
+}
+
+/**
+ * Whether a failed retake may still have started an attempt on the server (no response, or a gateway error), which only the
+ * resume pointer can reach. A 429 says nothing new; any other refusal settles it.
+ */
+export const isRetakeLost = (error: unknown, wasLost: boolean): boolean => {
+  const status = getGuestErrorStatus(error)
+  if (status === 429) return wasLost
+  return status === undefined || status >= 500
+}
+
+/** A 409 that goes away by itself: GuestRetakePending, or the API's generic one (the score job wrote the same rows). */
+const isRetakePendingError = (error: unknown) => {
+  if (getGuestErrorStatus(error) !== 409) return false
+  const message = (error as { response?: { data?: { message?: unknown } } }).response?.data?.message
+  return message === GUEST_RETAKE_PENDING || typeof message !== 'string' || !GUEST_ERROR_KEYS[message]
+}
+
+/** Runs `call` again every 2-3 s while the last attempt is still being saved; then rethrows. `isCancelled`: the screen is gone. */
+export const retryWhileRetakePending = async <T>(call: () => Promise<T>, isCancelled?: () => boolean): Promise<T> => {
+  for (let retries = 0; ; retries++) {
+    try {
+      return await call()
+    } catch (error) {
+      if (retries >= GUEST_RETAKE_MAX_RETRIES || !isRetakePendingError(error) || isCancelled?.()) throw error
+      await new Promise<void>(resolve => setTimeout(resolve, GUEST_RETAKE_RETRY_MS + Math.random() * GUEST_RETAKE_JITTER_MS))
+      if (isCancelled?.()) throw error
+    }
+  }
 }
 
 export const formatGuestElapsed = (t: Translate, totalSeconds: number) => {

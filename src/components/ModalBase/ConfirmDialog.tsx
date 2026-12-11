@@ -7,6 +7,7 @@ import { ScaledSheet } from 'react-native-size-matters'
 import { palette, TYPO } from '@/theme'
 import TextField from '../Input/TextField'
 import useResponsive from '@/hooks/useResponsive'
+import { useDialogFocus } from '@/hooks/useDialogFocus'
 
 export interface ConfirmDialogProps {
   text: string
@@ -39,6 +40,7 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
   const [confirmTextValue, setConfirmTextValue] = useState('')
   const { t } = useTranslation()
   const { isLandscape } = useResponsive()
+  const focusRef = useDialogFocus(open)
 
   const isValid = !!confirmText && confirmTextValue.trim() === confirmText.trim()
   const isDisableDelete = !!confirmText && confirmTextValue.trim() !== confirmText.trim()
@@ -51,8 +53,15 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
     <ModalBase isVisible={open} onClose={toggle} styleContainer={styles.container}>
       <View style={styles.header}>
         <View></View>
-        <Text style={[styles.title]}>{title}</Text>
-        <TouchableOpacity onPress={toggle} style={styles.closeButton}>
+        <Text ref={title ? focusRef : undefined} style={[styles.title]}>
+          {title}
+        </Text>
+        <TouchableOpacity
+          onPress={toggle}
+          style={styles.closeButton}
+          accessibilityRole="button"
+          accessibilityLabel={t('close')}
+        >
           <Ionicons name="close" size={20} color={palette.grey[900]} />
         </TouchableOpacity>
       </View>
@@ -64,7 +73,7 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
         showsVerticalScrollIndicator={true}
         bounces={false}
       >
-        <Text style={[styles.text, { textAlign: confirmText ? 'left' : 'center' }]}>{text}</Text>
+        <Text ref={title ? undefined : focusRef} style={[styles.text, { textAlign: confirmText ? 'left' : 'center' }]}>{text}</Text>
         {!!confirmText && (
           <>
             <Text style={styles.confirmHint}>{t('enter_text_to_confirm_delete', { text: confirmText })}</Text>

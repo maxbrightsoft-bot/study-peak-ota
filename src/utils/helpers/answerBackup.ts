@@ -41,6 +41,8 @@ export const getHttpStatus = (error: unknown): number | undefined =>
 /** A teacher pause is temporary (BE: 423 ProblemDetails with `errorKey: 'ExamHasPaused'`): always retried, never rejected. */
 const PAUSED_HTTP_STATUS = 423
 const PAUSED_ERROR_KEY = 'ExamHasPaused'
+/** The teacher deleted the guest attempt being answered (BE: 420 `ExamAttemptRemoved`): a final refusal, like any other 420. */
+const ATTEMPT_REMOVED_ERROR_KEY = 'ExamAttemptRemoved'
 
 type ResponseBody = { status?: unknown; message?: unknown; errorKey?: unknown }
 
@@ -74,6 +76,14 @@ export const isExamPausedOutcome = (response?: { data?: unknown } | null, error?
     return getHttpStatus(error) === PAUSED_HTTP_STATUS || body?.errorKey === PAUSED_ERROR_KEY
   }
   return bodyOf(response?.data)?.errorKey === PAUSED_ERROR_KEY
+}
+
+/** The send was refused because the teacher deleted the attempt (the screen should end the guest exam). */
+export const isAttemptRemovedOutcome = (response?: { data?: unknown } | null, error?: unknown): boolean => {
+  if (error !== undefined && error !== null) {
+    return bodyOf((error as { response?: { data?: unknown } }).response?.data)?.errorKey === ATTEMPT_REMOVED_ERROR_KEY
+  }
+  return bodyOf(response?.data)?.errorKey === ATTEMPT_REMOVED_ERROR_KEY
 }
 
 /** What to do with the stored backup after a send of the content stamped `sentLastAnswerTime`. */
