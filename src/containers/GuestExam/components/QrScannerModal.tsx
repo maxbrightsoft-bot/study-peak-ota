@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react'
 import { ActivityIndicator, AppState, Linking, Modal, Text, TouchableOpacity, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
+import GuestIcon from './GuestIcon'
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera'
 import { TFunction } from 'i18next'
 import { ScaledSheet } from 'react-native-size-matters'
@@ -53,7 +53,7 @@ const QrScannerModal = ({ t, visible, onScanned, onClose }: QrScannerModalProps)
     if (!permission.granted) {
       return (
         <View style={styles.center}>
-          <Ionicons name="camera-outline" size={48} color={palette.grey[400]} />
+          <GuestIcon name="camera-outline" size={48} color={palette.grey[400]} />
           <Text style={styles.message}>{t('guest_camera_permission_denied')}</Text>
           {permission.status === 'undetermined' ? (
             <TouchableOpacity style={styles.button} onPress={requestPermission}>
@@ -94,7 +94,7 @@ const QrScannerModal = ({ t, visible, onScanned, onClose }: QrScannerModalProps)
               accessibilityRole="button"
               accessibilityLabel={t('close')}
             >
-              <Ionicons name="close" size={24} color={palette.grey[900]} />
+              <GuestIcon name="close" size={24} color={palette.grey[900]} />
             </TouchableOpacity>
             <Text style={styles.title}>{t('guest_scan_qr')}</Text>
             <View style={styles.headerButton} />

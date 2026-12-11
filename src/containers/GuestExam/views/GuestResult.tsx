@@ -1,32 +1,88 @@
 import React from 'react'
 import { ActivityIndicator, ScrollView, Text, TouchableOpacity, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
+import GuestIcon from '../components/GuestIcon'
 import { ScaledSheet } from 'react-native-size-matters'
+import { ConfirmDialog } from '@/components/ModalBase/ConfirmDialog'
+import { useAnnounce } from '@/hooks/useAnnounce'
 import { palette } from '@/theme'
 import useGuestResult from '../hooks/useGuestResult'
 import { formatGuestElapsed } from '../configs/helpers'
+import GuestAttemptChooser from './GuestAttemptChooser'
 
 const GuestResult = () => {
-  const { t, result, error, isReady, secondsLeft, isLeaving, handleLeave, handleRetry } = useGuestResult()
+  const {
+    t,
+    result,
+    error,
+    isResultUnavailable,
+    isReady,
+    secondsLeft,
+    isLeaving,
+    isRetaking,
+    retakeError,
+    isRetakeConfirmOpen,
+    isChooserOpen,
+    pickedId,
+    setPickedId,
+    isSelecting,
+    selectError,
+    isScreenReaderOn,
+    handleLeave,
+    handleRetry,
+    openRetakeConfirm,
+    cancelRetakeConfirm,
+    confirmRetake,
+    openChooser,
+    closeChooser,
+    handleSelectAttempt
+  } = useGuestResult()
+  useAnnounce(retakeError)
+
+  const isBusy = isLeaving || isRetaking
+  // The countdown is paused then (the hook): no frozen "in N s".
+  const isDialogOpen = isRetakeConfirmOpen || isChooserOpen
+  const isCountdownPaused = isRetaking || isDialogOpen || isSelecting || isScreenReaderOn
+  const attemptNumber = result?.attemptNumber ?? 1
+  const countedAttempt = result?.canSelect ? result.attempts?.find(i => i.isSelected) : undefined
 
   const rows = result
     ? [
+        ...(countedAttempt
+          ? [
+              {
+                label: t('guest_attempt_counted'),
+                value: [
+                  t('guest_attempt_number', { number: countedAttempt.attemptNumber }),
+                  `${countedAttempt.earned} / ${countedAttempt.total} ${t('points_unit')}`,
+                  countedAttempt.isProvisional && t('score_provisional')
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              }
+            ]
+          : []),
         { label: t('exam'), value: result.examTitle },
         { label: t('guest_answered'), value: `${result.answeredCount} / ${result.totalQuestions}` },
-        { label: t('guest_time_taken'), value: formatGuestElapsed(t, result.elapsedSeconds) }
+        { label: t('guest_time_taken'), value: formatGuestElapsed(t, result.elapsedSeconds) },
+        ...(attemptNumber > 1 ? [{ label: t('guest_attempt_label'), value: `#${attemptNumber}` }] : [])
       ]
     : []
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        // The dialogs are not native modals: keep the screen reader out of what they cover.
+        importantForAccessibility={isDialogOpen ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={isDialogOpen}
+      >
         {!isReady ? (
           <ActivityIndicator size="large" color={palette.main[600]} />
         ) : (
           <>
             <View style={[styles.icon, !!error && styles.iconError]}>
-              <Ionicons
+              <GuestIcon
                 name={error ? 'alert' : 'checkmark'}
                 size={40}
                 color={error ? palette.red[900] : palette.success.main}
@@ -39,7 +95,7 @@ const GuestResult = () => {
               <>
                 <View style={styles.score}>
                   <Text style={styles.scoreLabel}>{t('score')}</Text>
-                  <Text style={styles.scoreValue}>{`${result.earned} / ${result.total}`}</Text>
+                  <Text style={styles.scoreValue}>{`${result.earned} / ${result.total} ${t('points_unit')}`}</Text>
                   {result.isProvisional && (
                     <View style={styles.provisional}>
                       <Text style={styles.provisionalText}>{t('score_provisional')}</Text>
@@ -63,29 +119,84 @@ const GuestResult = () => {
               </>
             )}
 
-            <Text style={styles.share}>{t('guest_result_share_note')}</Text>
-            <View style={styles.paper}>
-              <Ionicons name="document-text-outline" size={18} color={palette.main[600]} />
-              <Text style={styles.paperText}>{t('guest_paper_return_note')}</Text>
-            </View>
+            {!isResultUnavailable && (
+              <>
+                <Text style={styles.share}>{t('guest_result_share_note')}</Text>
+                <View style={styles.paper}>
+                  <GuestIcon name="document-text-outline" size={18} color={palette.main[600]} />
+                  <Text style={styles.paperText}>{t('guest_paper_return_note')}</Text>
+                </View>
+              </>
+            )}
 
-            {!!error && (
+            {!!error && !isResultUnavailable && (
               <TouchableOpacity style={styles.retry} onPress={handleRetry}>
                 <Text style={styles.retryText}>{t('retry')}</Text>
               </TouchableOpacity>
             )}
-            <TouchableOpacity style={[styles.next, isLeaving && styles.nextBusy]} onPress={handleLeave} disabled={isLeaving}>
+            {result?.canSelect && (
+              <TouchableOpacity
+                style={[styles.choose, isBusy && styles.nextBusy]}
+                onPress={openChooser}
+                disabled={isBusy}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: isBusy }}
+              >
+                <Text style={styles.chooseText}>{t('guest_choose_attempt')}</Text>
+              </TouchableOpacity>
+            )}
+            {!!retakeError && (
+              <Text style={styles.error} accessibilityRole="alert">
+                {retakeError}
+              </Text>
+            )}
+            {result?.canRetake && (
+              <TouchableOpacity
+                style={[styles.retry, isBusy && styles.nextBusy]}
+                onPress={openRetakeConfirm}
+                disabled={isBusy}
+                accessibilityRole="button"
+                accessibilityLabel={t('guest_retake')}
+                accessibilityState={{ disabled: isBusy, busy: isRetaking }}
+              >
+                {isRetaking ? (
+                  <ActivityIndicator color={palette.grey[0]} />
+                ) : (
+                  <Text style={styles.retryText}>{t('guest_retake')}</Text>
+                )}
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity style={[styles.next, isBusy && styles.nextBusy]} onPress={handleLeave} disabled={isBusy}>
               {isLeaving ? (
                 <ActivityIndicator color={palette.main[600]} />
               ) : (
                 <Text style={styles.nextText}>
-                  {error ? t('guest_result_leave') : t('next_student_countdown', { seconds: Math.max(0, secondsLeft) })}
+                  {error || isCountdownPaused ? t('guest_result_leave') : t('next_student_countdown', { seconds: Math.max(0, secondsLeft) })}
                 </Text>
               )}
             </TouchableOpacity>
           </>
         )}
       </ScrollView>
+
+      <ConfirmDialog
+        open={isRetakeConfirmOpen}
+        title={t('guest_retake_confirm_title')}
+        text={t('guest_retake_confirm_body', { attempt: attemptNumber + 1 })}
+        okText={t('guest_retake')}
+        onConfirm={confirmRetake}
+        toggle={cancelRetakeConfirm}
+      />
+      <GuestAttemptChooser
+        open={isChooserOpen}
+        attempts={result?.attempts ?? []}
+        isSaving={isSelecting}
+        error={selectError}
+        pickedId={pickedId}
+        onPick={setPickedId}
+        onSave={handleSelectAttempt}
+        onClose={closeChooser}
+      />
     </SafeAreaView>
   )
 }
@@ -212,6 +323,19 @@ const styles = ScaledSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: '12@ms'
+  },
+  choose: {
+    alignSelf: 'center',
+    marginVertical: '-12@ms',
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: '16@s'
+  },
+  chooseText: {
+    fontSize: '13@ms',
+    fontWeight: '600',
+    color: palette.main[600],
+    textDecorationLine: 'underline'
   },
   nextBusy: {
     opacity: 0.6

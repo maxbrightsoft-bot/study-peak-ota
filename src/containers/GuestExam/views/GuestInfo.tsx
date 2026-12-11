@@ -1,12 +1,14 @@
 import React, { FC, useRef } from 'react'
 import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
+import GuestIcon from '../components/GuestIcon'
 import { ScaledSheet } from 'react-native-size-matters'
+import { useAnnounce } from '@/hooks/useAnnounce'
 import { palette } from '@/theme'
 import TextField, { KeyboardType } from '@/components/Input/TextField'
 import CustomSelect from '@/components/Select/CustomSelect'
 import Checkbox from '@/components/Button/Checkbox'
+import { ConfirmDialog } from '@/components/ModalBase/ConfirmDialog'
 import SchoolSearchSelect from '@/components/Select/SchoolSearchSelect'
 import GuestPolicyViewer from '../components/GuestPolicyViewer'
 import useGuestInfo from '../hooks/useGuestInfo'
@@ -29,6 +31,9 @@ const GuestInfo = () => {
     formik,
     gradeOptions,
     submitError,
+    retakeOffer,
+    confirmRetake,
+    cancelRetake,
     isWaiting,
     isConsentOpen,
     openConsent,
@@ -40,6 +45,7 @@ const GuestInfo = () => {
     continueResume,
     declineResume
   } = useGuestInfo()
+  useAnnounce(submitError)
 
   const getError = (field: keyof GuestInfoFormValues) =>
     formik.submitCount > 0 || formik.touched[field] ? (formik.errors[field] as string | undefined) : undefined
@@ -82,13 +88,13 @@ const GuestInfo = () => {
             accessibilityRole="button"
             accessibilityLabel={t('guest_resume_not_me')}
           >
-            <Ionicons name="arrow-back" size={24} color={palette.grey[900]} />
+            <GuestIcon name="arrow-back" size={24} color={palette.grey[900]} />
           </TouchableOpacity>
           <View style={styles.backButton} />
         </View>
         <ScrollView contentContainerStyle={styles.resumeContent}>
           <View style={styles.iconDisc}>
-            <Ionicons name="time-outline" size={28} color={palette.main[600]} />
+            <GuestIcon name="time-outline" size={28} color={palette.main[600]} />
           </View>
           <View>
             <Text style={[styles.title, styles.resumeTitle]}>{t('guest_resume_title')}</Text>
@@ -179,10 +185,16 @@ const GuestInfo = () => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        // The dialog is not a native modal: keep the screen reader out of what it covers.
+        importantForAccessibility={retakeOffer ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={!!retakeOffer}
+      >
         <View style={styles.header}>
           <TouchableOpacity onPress={goToCode} style={styles.backButton} accessibilityLabel={t('guest_reenter_code')}>
-            <Ionicons name="arrow-back" size={24} color={palette.grey[900]} />
+            <GuestIcon name="arrow-back" size={24} color={palette.grey[900]} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>{t('guest_code_checked', { code: exam.code })}</Text>
           <View style={styles.backButton} />
@@ -305,6 +317,16 @@ const GuestInfo = () => {
       </KeyboardAvoidingView>
 
       <GuestPolicyViewer open={isConsentOpen} onClose={closeConsent} />
+      {!!retakeOffer && (
+        <ConfirmDialog
+          open
+          title={t('guest_retake_confirm_title')}
+          text={t('guest_retake_confirm_body', { attempt: retakeOffer.attemptNumber })}
+          okText={t('guest_retake')}
+          onConfirm={confirmRetake}
+          toggle={cancelRetake}
+        />
+      )}
     </SafeAreaView>
   )
 }

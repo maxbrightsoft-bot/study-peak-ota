@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react'
 import { FlatList, Modal, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
+import GuestIcon from './GuestIcon'
 import { TFunction } from 'i18next'
 import { ScaledSheet } from 'react-native-size-matters'
 import { palette } from '@/theme'
@@ -69,7 +69,7 @@ const AcademyPickerModal = ({ t, visible, selected, onSelect, onClose }: Academy
               accessibilityRole="button"
               accessibilityLabel={t('close')}
             >
-              <Ionicons name="close" size={24} color={palette.grey[900]} />
+              <GuestIcon name="close" size={24} color={palette.grey[900]} />
             </TouchableOpacity>
             <Text style={styles.title}>{t('guest_select_academy')}</Text>
             <View style={styles.headerButton} />
@@ -96,10 +96,10 @@ const AcademyPickerModal = ({ t, visible, selected, onSelect, onClose }: Academy
                       style={styles.clearButton}
                       accessibilityLabel={t('guest_academy_clear_search')}
                     >
-                      <Ionicons name="close-circle" size={20} color={palette.grey[400]} />
+                      <GuestIcon name="close-circle" size={20} color={palette.grey[400]} />
                     </TouchableOpacity>
                   ) : null}
-                  <Ionicons name="search" size={20} color={isFocused ? palette.main[600] : palette.grey[500]} />
+                  <GuestIcon name="search" size={20} color={isFocused ? palette.main[600] : palette.grey[500]} />
                 </View>
               }
             />

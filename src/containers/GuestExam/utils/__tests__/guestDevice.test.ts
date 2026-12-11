@@ -70,6 +70,35 @@ describe('getGuestDeviceKey', () => {
   })
 })
 
+describe('peekGuestDeviceKey', () => {
+  beforeEach(async () => {
+    const { storage } = load()
+    await storage.clear()
+  })
+
+  it('never creates a key', async () => {
+    const { storage, crypto, device } = load()
+    expect(await device.peekGuestDeviceKey()).toBeUndefined()
+    expect(crypto.randomUUID).not.toHaveBeenCalled()
+    expect(await storage.getItem('TS_GUEST_DEVICE_KEY')).toBeNull()
+  })
+
+  it('returns a valid stored key and ignores an invalid one', async () => {
+    const { storage, device } = load()
+    await storage.setItem('TS_GUEST_DEVICE_KEY', 'short')
+    expect(await device.peekGuestDeviceKey()).toBeUndefined()
+    const stored = 'a'.repeat(40)
+    await storage.setItem('TS_GUEST_DEVICE_KEY', stored)
+    expect(await device.peekGuestDeviceKey()).toBe(stored)
+  })
+
+  it('returns the key created earlier in this run', async () => {
+    const { device } = load()
+    const created = await device.getGuestDeviceKey()
+    expect(await device.peekGuestDeviceKey()).toBe(created)
+  })
+})
+
 describe('guest resume pointer', () => {
   beforeEach(async () => {
     const { storage } = load()

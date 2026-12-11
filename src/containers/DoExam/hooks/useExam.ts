@@ -16,7 +16,7 @@ import _ from "lodash";
 import useExamSolving from "./useExamSolving";
 import { useTranslation } from "react-i18next";
 import moment from "moment";
-import { ActivityAction, ActivityResource, AppScreen, ExamEvent, ExamStatus, QuestionAnswerType } from "@/utils/enums";
+import { ActivityAction, ActivityResource, AppScreen, ExamEvent, ExamStatus, ExamType, QuestionAnswerType } from "@/utils/enums";
 import { formatMinutesToTime, getErrorMessage, pauseAndResumeWithConflictRetry, toast } from "@/utils/helpers";
 import { isTextType } from "@/utils/helpers/textbook";
 import { hasAnyTextualAnswer } from "@/utils/helpers";
@@ -31,15 +31,18 @@ import { ExamSessionResponse, InfoExamSessionByCode, PauseOrResumeExamRequest } 
 import useAuthStore from "@/store/useAuthStore";
 import { getExamInfoApi } from '@/containers/Home/apiClients';
 import useServerTime from '@/hooks/useServerTime';
+import useOnReconnect from '@/hooks/useOnReconnect';
 import { logError } from '@/utils/helpers/crashlyticsLogger';
 import crashlytics from '@react-native-firebase/crashlytics'
 import { useActivityTracking } from '@/hooks/useActivityTracking';
 import { useKeepAwake } from 'expo-keep-awake';
 import useAlarm from '@/layouts/hooks/useAlarm';
 import { triggerOfflineSync } from '@/services/offlineSync';
-import { getGuestSession, GuestSession } from '@/containers/GuestExam/utils/guestSession';
+import { getGuestSession, GuestSession, rememberGuestAttempt } from '@/containers/GuestExam/utils/guestSession';
 import { readExtraDuration } from '../config/parsePusherPayload';
 import { applyServerPause } from '../config/pauseSync';
+
+const ENDED_CHECK_RETRY_MS = 3000;
 
 type Props = {
   examCode: string;
@@ -81,6 +84,12 @@ export const hasQuestionAnswer = (q: Question): boolean => {
 export const isQuestionAnswered = (q: Question): boolean => {
   const hasConfidence = q?.confidence !== undefined && q?.confidence !== null;
   return hasConfidence && hasQuestionAnswer(q);
+};
+
+// A restart deletes every attempt, so a closed code refuses the students too (the teacher was warned)
+const isCodeClosedError = (error: any) => {
+  const { errorKey, message } = error?.response?.data ?? {};
+  return errorKey === "ExamCodeClosed" || message === "ExamCodeClosed";
 };
 
 const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGuestExit }: Props) => {
@@ -396,6 +405,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
         : data?.status === ExamStatus.Completed;
 
       const examData = data
+      if (guest && data?.studentExamSessionId) rememberGuestAttempt(guest.token, data.studentExamSessionId);
 
       setExam(examData);
 
@@ -497,14 +507,26 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     try {
       // Answers made offline go first (bounded): finish must not close the attempt before they are saved.
       await flushAllAnswersRef.current();
-      await finishExam(examCode);
+      // The flush found the attempt deleted: the guest is already on its way to the result, and finish would close
+      // the previous attempt instead.
+      if (isGuest && guestEndedRef.current) {
+        setLoadingWithoutOverlay(false);
+        return;
+      }
+      await finishExam(examCode, guest);
+      // A removal reported while finish was on its way: the exam already ended on the screen, no second success path.
+      if (isGuest && guestEndedRef.current) {
+        setLoadingWithoutOverlay(false);
+        return;
+      }
       handleStopAlarm()
       toast.success(t("finish_exam_successful"));
       setEndExam(true);
-      // A late attempt doesn't wait for the class. A guest in a live exam waits on the hang-on dialog like a
+      // A late attempt doesn't wait for the class, nor does a guest in a pop quiz (they may retake it while it runs,
+      // as on the web). A guest in a live exam waits on the hang-on dialog like a
       // signed-in student until the teacher ends it (TerminateExam) or time runs out; a guest with no live
       // channel (Study Space) would never hear the teacher, so it goes to the guest result right away.
-      ((exam && exam.isLate) || (isGuest && !pusher)) && getCheckStatus();
+      ((exam && exam.isLate) || (isGuest && (!pusher || exam?.examType === ExamType.PopQuiz))) && getCheckStatus();
       track({
         action: ActivityAction.Submit,
         resourceType: ActivityResource.Exam,
@@ -551,7 +573,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     }
     handleCloseFinishConfirmDialog()
     setLoadingWithoutOverlay(false);
-  }, [examCode, exam, getCheckStatus, isGuest, pusher]);
+  }, [examCode, exam, questionList, getCheckStatus, isGuest, guest, pusher]);
 
   const handlePauseAndResumeExam = async (status: ExamStatus) => {
     if (!exam) return;
@@ -750,7 +772,19 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     if (!data) return;
 
     const item = JSON.parse(data);
-    await apiJoinExam(item?.code, true);
+    try {
+      await apiJoinExam(item?.code, true);
+    } catch (error) {
+      if (isCodeClosedError(error)) {
+        await handleClearStorage();
+        handleCloseLiveResultDialog();
+        // Before the toast: stopping the alarm dismisses whatever toast is showing
+        handleStopAlarm();
+        exitExam();
+      }
+      toast.error(getErrorMessage(t, error));
+      return;
+    }
     await handleClearStorage();
     handleClear()
     await getQuestionExams();
@@ -768,7 +802,30 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     );
   };
 
+  // The screen is a tab that stays mounted: an answer may come after the student left (and came back), or opened
+  // another exam. Each stay on an exam is a visit; 0 while away.
+  const visitRef = useRef(0);
+  const visitCountRef = useRef(0);
+  const isCheckingEndedRef = useRef(false);
+  const endedCheckRetryRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useFocusEffect(
+    useCallback(() => {
+      visitRef.current = ++visitCountRef.current;
+      // A check of the last visit may still hang: it must not block this one's.
+      isCheckingEndedRef.current = false;
+      return () => {
+        visitRef.current = 0;
+        clearTimeout(endedCheckRetryRef.current);
+      };
+    }, [examCode])
+  );
+  const trackVisit = () => {
+    const visit = visitRef.current;
+    return () => visit > 0 && visit === visitRef.current;
+  };
+
   const handleTeacherFinishExam = async (data?: any) => {
+    const isStillOnExam = trackVisit();
     if (data?.isDelete) {
       handleCloseLiveResultDialog();
       setEnding(true)
@@ -782,6 +839,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
       try {
         setLoading(true);
         const res = await getQuestionExam(examCode);
+        if (!isStillOnExam()) return;
         const examData = res.data?.data;
         if (examData) {
           setExam(examData);
@@ -816,15 +874,39 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
         console.error("Sync exam failed", error);
       } finally {
         setLoading(false);
-        getCheckStatus();
-        handleCloseAnswerSheet()
-        handleCloseConfirmDialog()
-        handleCloseFinishConfirmDialog()
-        handleCloseLeaveDialog()
-        handleCloseInfoExamDialog()
+        if (isStillOnExam()) {
+          getCheckStatus();
+          handleCloseAnswerSheet()
+          handleCloseConfirmDialog()
+          handleCloseFinishConfirmDialog()
+          handleCloseLeaveDialog()
+          handleCloseInfoExamDialog()
+        }
       }
     }
   };
+
+  // The teacher may have ended the exam while the app was offline or in the background: that event is lost.
+  const checkExamEnded = async (isRetry = false) => {
+    if (isCheckingEndedRef.current || isEnding) return;
+    const isStillOnExam = trackVisit();
+    clearTimeout(endedCheckRetryRef.current);
+    isCheckingEndedRef.current = true;
+    try {
+      const data = (await getQuestionExam(examCode)).data?.data;
+      const status = data?.isLate ? data.lateStatus : data?.status;
+      if (status === ExamStatus.Completed && isStillOnExam()) await handleTeacherFinishExam();
+    } catch {
+      // Often the network is only just back: ask once more, then wait for the next reconnect.
+      if (!isRetry && isStillOnExam())
+        endedCheckRetryRef.current = setTimeout(() => checkExamEndedRef.current(true), ENDED_CHECK_RETRY_MS);
+    } finally {
+      if (isStillOnExam()) isCheckingEndedRef.current = false;
+    }
+  };
+  const checkExamEndedRef = useRef(checkExamEnded);
+  checkExamEndedRef.current = checkExamEnded;
+  useOnReconnect(() => checkExamEnded(), !!exam && !isEnding);
 
   const handleUpdateQuestionList = (questions: Question[]) => {
     setQuestionList(questions);
@@ -858,6 +940,16 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     }
   }, [examCode]);
 
+  // Guest: the teacher deleted this attempt. Nothing more can be saved or finished (no /finish): go to the result of the
+  // previous attempt, once, and without the leave prompt.
+  const handleGuestAttemptRemoved = () => {
+    if (!isGuest || guestEndedRef.current) return;
+    guestEndedRef.current = true;
+    allowLeaveRef.current = true;
+    toast.error(t("guest_attempt_removed"));
+    onGuestExamEnded?.();
+  };
+
   const { updateQuestionAnswer, updateQuestionStar, updateQuestionConfidence, handleResetExamSolving, handleClearStorage, flushPendingAnswers, flushAllAnswers } = useExamSolving({
     examId: exam?.id,
     exam,
@@ -870,9 +962,11 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     handleExamEnded: handleExamEnded,
     handleNextQuestion,
     isGuest,
+    guestSession: guest,
     guestBackupScope: guest?.backupScope,
     guestAcademy: guest ? { domain: guest.domain, isLearningSpace: guest.isLearningSpace } : undefined,
-    onExamPaused: handleServerReportedPause
+    onExamPaused: handleServerReportedPause,
+    onAttemptRemoved: handleGuestAttemptRemoved
   });
   flushAllAnswersRef.current = flushAllAnswers;
 

@@ -1,12 +1,27 @@
 import { api } from "@/services/api/apiClient";
 import { BASE_URL } from "@/utils/constants";
 import { PauseOrResumeExamRequest, StudentAnswerRequest } from "@/utils/types";
+import type { GuestSession } from "@/containers/GuestExam/utils/guestSession";
 
 const EXAM_SESSION_URL = `${BASE_URL}/api/examSession`;
 
 export const getQuestionExam = (code?: string) => api.get(`${EXAM_SESSION_URL}/${code}/questions`);
 
-export const answerQuestionExam = (examCode: string, body: StudentAnswerRequest) => api.post(`${EXAM_SESSION_URL}/${examCode}/answer`, body);
+// `guestSession`: a guest attempt's own session. A send that outlives its exam screen must not pick up the token of the
+// session that is active by then (the same guest's next attempt on this code).
+// `studentExamSessionId` (guests only): pins the save to this attempt, so it never lands in another one when the teacher
+// deleted it (BE: 420 ExamAttemptRemoved). Omitted when unknown; a signed-in student's request carries neither.
+export const answerQuestionExam = (
+  examCode: string,
+  body: StudentAnswerRequest,
+  guestSession?: GuestSession,
+  studentExamSessionId?: number
+) =>
+  api.post(
+    `${EXAM_SESSION_URL}/${examCode}/answer`,
+    body,
+    guestSession && { guestSession, ...(studentExamSessionId ? { params: { studentExamSessionId } } : {}) }
+  );
 
 export const getExamResult = (examCode?: string, studentExamSessionId?: number | string) =>
   api.get(`${EXAM_SESSION_URL}/${examCode}/results`, {
@@ -18,7 +33,8 @@ export const getStudentExamResultPercentages = (examCode: string, studentExamSes
     params: { studentExamSessionId }
   });
 
-export const finishExam = (code?: string) => api.post(`${EXAM_SESSION_URL}/${code}/finish`)
+export const finishExam = (code?: string, guestSession?: GuestSession) =>
+  api.post(`${EXAM_SESSION_URL}/${code}/finish`, undefined, guestSession && { guestSession })
 export const getResults = (code: string, studentExamSessionId?: number | string) =>
   api.get(`${EXAM_SESSION_URL}/${code}/results`, {
     params: { studentExamSessionId }

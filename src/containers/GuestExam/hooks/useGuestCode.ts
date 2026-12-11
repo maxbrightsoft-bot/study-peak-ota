@@ -8,9 +8,9 @@ import { GUEST_CODE_LENGTH } from '../configs/constants'
 import { getGuestErrorMessage, getGuestErrorStatus, isSameGuestAcademy, parseAcademyId, sanitizeGuestCode } from '../configs/helpers'
 import { GuestAcademy } from '../configs/types'
 import { loadGuestAcademy, saveGuestAcademy } from '../utils/guestAcademy'
-import { clearGuestResumePointer, getGuestDeviceKey, GuestResumePointer, loadGuestResumePointer } from '../utils/guestDevice'
+import { clearGuestResumePointer, getGuestDeviceKey, GuestResumePointer, loadGuestResumePointer, peekGuestDeviceKey, saveGuestResumePointer } from '../utils/guestDevice'
 import { dropGuestState, resumeOwnAttemptFirst } from '../utils/guestNavigation'
-import { GuestSession, setGuestSession } from '../utils/guestSession'
+import { guestAttemptScope, GuestSession, setGuestSession } from '../utils/guestSession'
 import { parseExamQr } from '../utils/qr'
 
 const useGuestCode = () => {
@@ -71,15 +71,22 @@ const useGuestCode = () => {
         const res = await resumeGuestExamApi(pointerAcademy, pointer.code, await getGuestDeviceKey())
         // Left the screen while the request ran: do not navigate; the pointer stays for the next visit.
         if (!isActive()) return false
-        const { accessToken, maskedFullName, exam } = res.data
+        const { accessToken, maskedFullName, exam, attemptNumber, showResult } = res.data
+        // A retake whose response was lost resumes as a later attempt: not on the backups of the one in the pointer.
+        const backupScope =
+          attemptNumber && attemptNumber > 1
+            ? guestAttemptScope(pointer.backupScope ?? pointer.code, attemptNumber)
+            : pointer.backupScope
         const resumedSession: GuestSession = {
           token: accessToken,
           code: pointer.code,
           domain: pointer.domain,
           isLearningSpace: pointer.isLearningSpace,
-          backupScope: pointer.backupScope
+          backupScope
         }
         setGuestSession(resumedSession)
+        // Never throws. Not awaited: the guest could leave this screen meanwhile.
+        if (backupScope !== pointer.backupScope) saveGuestResumePointer({ ...pointer, backupScope })
         const resumedAcademy: GuestAcademy = {
           name: pointer.isLearningSpace ? tRef.current('my_study_space') : exam.academyName || pointer.domain,
           domain: pointer.domain,
@@ -87,7 +94,7 @@ const useGuestCode = () => {
         }
         pickAcademy(resumedAcademy)
         // Never put the token in route params: the info screen reads the session set above.
-        navigation.navigate(Routes.UnAuth.GuestInfo, { exam, academy: resumedAcademy, resumed: true, maskedFullName })
+        navigation.navigate(Routes.UnAuth.GuestInfo, { exam, academy: resumedAcademy, resumed: true, maskedFullName, showResult })
         return true
       } catch (err) {
         // 404: nothing to resume any more, forget it. Any other error: keep the pointer, stay silently.
@@ -227,7 +234,7 @@ const useGuestCode = () => {
       // A stored guest token on a {code} route gets 403: drop any stale session (and its Pusher) first, but keep
       // the backups of the attempt this device can still resume: the same child may be re-entering the code.
       await dropGuestState({ keepScope: (await loadGuestResumePointer())?.backupScope })
-      const res = await getGuestExamApi(academy, code)
+      const res = await getGuestExamApi(academy, code, await peekGuestDeviceKey())
       const exam = res.data
       const picked: GuestAcademy = academy.isLearningSpace ? academy : { ...academy, name: exam?.academyName || academy.name }
       pickAcademy(picked)

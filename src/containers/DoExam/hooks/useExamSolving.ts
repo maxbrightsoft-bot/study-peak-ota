@@ -20,7 +20,9 @@ import useServerTime from "@/hooks/useServerTime";
 import { logError } from "@/utils/helpers/crashlyticsLogger";
 import { useActivityTracking } from "@/hooks/useActivityTracking";
 import { examBackupKeys } from "../config/backupKeys";
-import { classifyAnswerOutcome, isExamPausedOutcome, markBackupKeyActive, settleBackup, waitForBackupFlight } from "@/utils/helpers/answerBackup";
+import { deliverGuestBackup } from "@/containers/GuestExam/utils/guestBackup";
+import type { GuestSession } from "@/containers/GuestExam/utils/guestSession";
+import { classifyAnswerOutcome, isAttemptRemovedOutcome, isExamPausedOutcome, markBackupKeyActive, settleBackup, waitForBackupFlight } from "@/utils/helpers/answerBackup";
 
 /** Bounds the backup re-send before a manual finish: offline, the backup simply stays for the app flusher. */
 const FINISH_FLUSH_TIMEOUT_MS = 5000;
@@ -50,12 +52,16 @@ interface Props {
   handleNextQuestion: (isError?: boolean) => void
   /** Guest exam: no signed-in user/academy; its recovery keys are scoped by the child (guestBackupScope). */
   isGuest?: boolean
+  /** Guest: this attempt's session. Its answers go out on this token only, also after a retake started another one. */
+  guestSession?: GuestSession
   /** The guest session's backupScope (undefined: the bare exam code, older sessions). */
   guestBackupScope?: string
   /** Guest: the academy of the attempt, stored in the backup so it can be delivered without a token. */
   guestAcademy?: { domain: string; isLearningSpace: boolean }
   /** A send was refused because the exam is paused: the screen may have missed the pause (offline) and should re-read it. */
   onExamPaused?: () => void
+  /** Guest: a send was refused because the teacher deleted this attempt: the screen ends the guest exam. */
+  onAttemptRemoved?: () => void
 }
 const useExamSolving = (props: Props) => {
   const {
@@ -72,9 +78,11 @@ const useExamSolving = (props: Props) => {
     handleUpdateSlider,
     handleNextQuestion,
     isGuest = false,
+    guestSession,
     guestBackupScope,
     guestAcademy,
-    onExamPaused
+    onExamPaused,
+    onAttemptRemoved
   } = props;
   const isAutoNextQuestion = useAppStore(state => state.isAutoNextQuestion);
   const { getServerNow } = useServerTime();
@@ -148,7 +156,7 @@ const useExamSolving = (props: Props) => {
     try {
       // A background send of this backup (started before the screen opened) finishes first: no double send.
       if (recoverKey) await waitForBackupFlight(recoverKey);
-      res = await answerQuestionExam(examCode, body);
+      res = await (guestSession ? answerQuestionExam(examCode, body, guestSession, exam?.studentExamSessionId) : answerQuestionExam(examCode, body));
       res = res.data;
       const examResponse = res?.data;
       if (examResponse) {
@@ -186,8 +194,12 @@ const useExamSolving = (props: Props) => {
           handleNextQuestion(true);
         }
 
+        // The screen shows its own message and ends the guest exam: no generic error toast on top.
+        const attemptRemoved = isAttemptRemovedOutcome(res ? { data: res } : undefined, error);
         const errorMessage = res?.message || error?.response?.data?.title || error?.response?.data?.message;
-        if (errorMessage && typeof errorMessage === "string" && !callback) {
+        if (attemptRemoved) {
+          // handled by onAttemptRemoved below
+        } else if (errorMessage && typeof errorMessage === "string" && !callback) {
           toast.error(errorMessage);
         } else if (!callback) {
           toast.error(getErrorMessage(t, error));
@@ -200,6 +212,7 @@ const useExamSolving = (props: Props) => {
         await settleBackup(recoverKey, body.lastAnswerTime, outcome);
       }
       if (isExamPausedOutcome(res ? { data: res } : undefined, error)) onExamPaused?.();
+      if (isAttemptRemovedOutcome(res ? { data: res } : undefined, error)) onAttemptRemoved?.();
       await removeDataStorage(`${rollbackKey}`);
       callback?.();
       isCallingApi.current = false;
@@ -636,6 +649,19 @@ const useExamSolving = (props: Props) => {
     }
   };
 
+  /**
+   * Moves another attempt's backup to a key of its own, where this attempt's answers can't overwrite it and its live
+   * token is never used for it, then sends it through late-answers without waiting (the app flusher retries).
+   */
+  const setAsideOtherAttempt = async (key: string, raw: string, studentExamSessionId: number) => {
+    const asideKey = `${key}~${studentExamSessionId}`;
+    await setDataStorage(asideKey, raw);
+    // Remove only what was really copied.
+    if ((await getDataStorage(asideKey)) !== raw) return;
+    if ((await getDataStorage(key)) === raw) await removeDataStorage(key);
+    deliverGuestBackup(asideKey);
+  };
+
   const handleRecoverExamAnswer = async (
     recoverKey: string,
     callback?: Function,
@@ -645,11 +671,24 @@ const useExamSolving = (props: Props) => {
     const currentExam = examRef.current;
     if (!currentExam) return
     let data: StoredStudentAnswer | null = null;
+    let recoverJsonQuestions: string | null = null;
     try {
-      const recoverJsonQuestions = await getDataStorage(recoverKey);
+      recoverJsonQuestions = await getDataStorage(recoverKey);
       data = JSON.parse(recoverJsonQuestions || "");
     } catch (error) {
       await removeDataStorage(recoverKey);
+    }
+    // A guest backup of another attempt (e.g. the teacher deleted one and its number was reused): not this one's answers.
+    if (
+      isGuest &&
+      recoverJsonQuestions &&
+      data?.studentExamSessionId &&
+      currentExam.studentExamSessionId &&
+      data.studentExamSessionId !== currentExam.studentExamSessionId
+    ) {
+      await setAsideOtherAttempt(recoverKey, recoverJsonQuestions, data.studentExamSessionId);
+      callback?.();
+      return;
     }
     const currentLastAnswerTime = currentExam.lastAnswerTime
       ? moment.utc(currentExam.lastAnswerTime).valueOf()

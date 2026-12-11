@@ -32,6 +32,18 @@ export const getGuestDeviceKey = async (): Promise<string> => {
   return created
 }
 
+/** The device key if this device already has one; never creates it. Never log it. */
+export const peekGuestDeviceKey = async (): Promise<string | undefined> => {
+  if (memoKey) return memoKey
+  try {
+    const stored = await AsyncStorage.getItem(GUEST_DEVICE_KEY)
+    if (stored && DEVICE_KEY_PATTERN.test(stored)) return stored
+  } catch {
+    // No readable key: the lookup goes without the header.
+  }
+  return undefined
+}
+
 /** Where to reconnect: the exam in progress on this device. Holds no token. */
 export type GuestResumePointer = {
   code: string

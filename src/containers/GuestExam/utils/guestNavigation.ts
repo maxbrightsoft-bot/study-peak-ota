@@ -24,6 +24,13 @@ export const forgetGuestAttempt = async () => {
   await dropGuestState()
 }
 
+/** Revokes the token without waiting. A revoke that gets no response (offline) is queued for the app flusher. */
+const endGuestExamOrQueue = (session: GuestSession) => {
+  endGuestExamApi(session).catch(error => {
+    if (getHttpStatus(error) === undefined) queueGuestEnd(session).catch(() => {})
+  })
+}
+
 /**
  * Leaving by Back: forget the attempt locally FIRST (the code screen that regains focus must find no
  * pointer and no session), then revoke the token without waiting for the network. A revoke that gets no
@@ -31,9 +38,18 @@ export const forgetGuestAttempt = async () => {
  */
 export const leaveGuestAttempt = async (session: GuestSession) => {
   await forgetGuestAttempt()
-  endGuestExamApi(session).catch(error => {
-    if (getHttpStatus(error) === undefined) queueGuestEnd(session).catch(() => {})
-  })
+  endGuestExamOrQueue(session)
+}
+
+/**
+ * A retake was granted after its result screen was gone: revoke its token and forget it on this device. The attempt
+ * itself stays open on the server (/end only deletes tokens).
+ * `previousToken`: the result screen's own. Another (newer) session live on this device is left alone.
+ */
+export const endUnusedRetake = async (session: GuestSession, previousToken: string) => {
+  const current = getGuestSession()
+  if (current && current.token !== previousToken) endGuestExamOrQueue(session)
+  else await leaveGuestAttempt(session)
 }
 
 // The token a 401 expiry dropped last: its pointer must stay for the reconnect (see leaveGuestInfoScreen).

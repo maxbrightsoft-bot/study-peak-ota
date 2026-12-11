@@ -1,7 +1,7 @@
 import React, { ComponentType } from 'react'
 import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
+import GuestIcon from '../components/GuestIcon'
 import { ScaledSheet } from 'react-native-size-matters'
 import { palette } from '@/theme'
 import { toast } from '@/utils/helpers'
@@ -71,19 +71,19 @@ const GuestCode = () => {
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.header}>
           <TouchableOpacity onPress={handleCancel} style={styles.backButton} accessibilityLabel={t('cancel')}>
-            <Ionicons name="arrow-back" size={24} color={palette.grey[900]} />
+            <GuestIcon name="arrow-back" size={24} color={palette.grey[900]} />
           </TouchableOpacity>
         </View>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.badge}>
-            <Ionicons name="flash" size={14} color={palette.main[600]} />
+            <GuestIcon name="flash" size={14} color={palette.main[600]} />
             <Text style={styles.badgeText}>{t('guest_code_badge')}</Text>
           </View>
           <Text style={styles.title}>{t('guest_code_title')}</Text>
           <Text style={styles.subtitle}>{t('guest_code_subtitle')}</Text>
 
           <TouchableOpacity style={styles.academy} onPress={openPicker} accessibilityRole="button">
-            <Ionicons name="school-outline" size={20} color={palette.main[600]} />
+            <GuestIcon name="school-outline" size={20} color={palette.main[600]} />
             <View style={styles.flex}>
               <Text style={styles.academyLabel}>{t('academy')}</Text>
               <Text style={[styles.academyName, !academy && styles.placeholder]} numberOfLines={1}>
@@ -120,12 +120,12 @@ const GuestCode = () => {
           </TouchableOpacity>
 
           <TouchableOpacity style={styles.qrCard} onPress={handleOpenScanner} accessibilityRole="button">
-            <Ionicons name="qr-code-outline" size={36} color={palette.grey[800]} />
+            <GuestIcon name="qr-code-outline" size={36} color={palette.grey[800]} />
             <View style={styles.flex}>
               <Text style={styles.qrTitle}>{t('guest_scan_qr')}</Text>
               <Text style={styles.qrHint}>{t('guest_qr_hint')}</Text>
             </View>
-            <Ionicons name="chevron-forward" size={20} color={palette.grey[400]} />
+            <GuestIcon name="chevron-forward" size={20} color={palette.grey[400]} />
           </TouchableOpacity>
         </ScrollView>
       </KeyboardAvoidingView>
