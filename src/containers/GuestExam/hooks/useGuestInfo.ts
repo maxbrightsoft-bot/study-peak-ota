@@ -5,18 +5,19 @@ import { useNavigation, useRoute } from '@react-navigation/native'
 import { useFormik } from 'formik'
 import * as Yup from 'yup'
 import { Routes } from '@/navigators/RouteName'
+import { useScreenReader } from '@/hooks/useScreenReader'
 import useAuthStore from '@/store/useAuthStore'
 import { EXAM_CHANNEL } from '@/utils/constants'
 import { ExamEvent, ExamStatus } from '@/utils/enums'
 import { GRADE_OPTIONS } from '@/containers/StepLogin/configs/constants'
 import { endGuestExamApi, joinGuestExamApi, startGuestExamApi } from '../apiClients'
-import { GUEST_FULL_NAME_MAX, GUEST_SCHOOL_NAME_MAX, GUEST_WAIT_FAIL_AFTER_MS, GUEST_WAIT_MAX_FAILURES, GUEST_WAIT_POLL_MS } from '../configs/constants'
-import { classifyGuestWaitError, getGuestErrorMessage, getGuestErrorStatus, isTeacherNotJoinedError, isValidGuestPhone, normalizeGuestName } from '../configs/helpers'
-import { GuestAcademy, GuestExamInfo, GuestInfoFormValues } from '../configs/types'
+import { GUEST_CHOOSER_IDLE_MS, GUEST_FULL_NAME_MAX, GUEST_SCHOOL_NAME_MAX, GUEST_WAIT_FAIL_AFTER_MS, GUEST_WAIT_MAX_FAILURES, GUEST_WAIT_POLL_MS } from '../configs/constants'
+import { classifyGuestWaitError, getGuestErrorMessage, getGuestErrorStatus, getGuestRetakeOffer, isTeacherNotJoinedError, isValidGuestPhone, normalizeGuestName, retryWhileRetakePending } from '../configs/helpers'
+import { GuestAcademy, GuestExamInfo, GuestInfoFormValues, GuestStartRequest } from '../configs/types'
 import { getGuestDeviceKey, loadGuestResumePointer, saveGuestResumePointer } from '../utils/guestDevice'
 import { declineResumedAttempt, handleGuestInfoBeforeRemove, leaveGuestAttempt, leaveGuestInfoScreen, runAfterStart } from '../utils/guestNavigation'
 import { startGuestPusher } from '../utils/guestPusher'
-import { clearGuestSession, getGuestSession, guestBackupScope, GuestSession, setGuestSession } from '../utils/guestSession'
+import { clearGuestSession, getGuestSession, guestAttemptScope, guestBackupScope, GuestSession, setGuestSession } from '../utils/guestSession'
 
 type JoinData = { status?: ExamStatus; lateStatus?: ExamStatus; isLate?: boolean }
 
@@ -39,6 +40,8 @@ const useGuestInfo = () => {
   const exam: GuestExamInfo | undefined = route.params?.exam
   const academy: GuestAcademy | undefined = route.params?.academy
   const maskedFullName: string | undefined = route.params?.maskedFullName
+  // The resumed attempt is an unstarted retake behind a finished one: Continue opens the old result, not the exam.
+  const resumeShowResult: boolean = !!route.params?.showResult
   // Reconnect from the code screen: the session is already set (never passed as a param); the guest
   // confirms it on a card. A missing or other-code session means there is nothing to resume.
   const [resumedSession] = useState<GuestSession | undefined>(() => {
@@ -48,12 +51,17 @@ const useGuestInfo = () => {
   })
   const subscribeChannel = useAuthStore(state => state.subscribeChannel)
   const unsubscribeChannelSafe = useAuthStore(state => state.unsubscribeChannelSafe)
+  const isScreenReaderOn = useScreenReader()
   const [submitError, setSubmitError] = useState<string>()
+  // The child already finished this exam and may take it again: asked first.
+  const [retakeOffer, setRetakeOffer] = useState<{ values: GuestInfoFormValues; attemptNumber: number }>()
   const [waitingSession, setWaitingSession] = useState<GuestSession>()
   const [isConsentOpen, setConsentOpen] = useState<boolean>(false)
   const [isResumeCard, setResumeCard] = useState<boolean>(!!resumedSession)
   const [isContinuing, setContinuing] = useState<boolean>(false)
   const enteredRef = useRef<boolean>(false)
+  // A start is running: a second one would revoke the token of the first.
+  const startingRef = useRef<boolean>(false)
   // A departure (Not me / Back while waiting) is in progress: every further Back is blocked meanwhile.
   const leavingRef = useRef<boolean>(false)
   // Set only right before the self-dispatched removal, so it is the only one let through.
@@ -86,6 +94,18 @@ const useGuestInfo = () => {
       if (enteredRef.current) return
       enteredRef.current = true
       navigation.replace(Routes.UnAuth.GuestExam, { examCode: session.code })
+    },
+    [navigation]
+  )
+
+  // The guest has an unstarted retake and a finished attempt: show that result (its "Retake" button reuses the waiting
+  // retake). Like enterExam, the result replaces this screen; no join, so the retake stays unstarted.
+  const enterResult = useCallback(
+    (session: GuestSession) => {
+      if (enteredRef.current) return
+      enteredRef.current = true
+      ownedTokenRef.current = session.token
+      navigation.replace(Routes.UnAuth.GuestResult)
     },
     [navigation]
   )
@@ -129,59 +149,101 @@ const useGuestInfo = () => {
     [enterExam]
   )
 
+  const submitStart = async (values: GuestInfoFormValues, retake = false) => {
+    if (!academy || !exam || startingRef.current) return
+    startingRef.current = true
+    setSubmitError(undefined)
+    try {
+      // Never start on top of an older guest token (a token on a {code} route gets 403). The resumable attempt's
+      // backups stay: a different child gets a different scope, so they are never sent for this one.
+      await clearGuestSession({ keepScope: (await loadGuestResumePointer())?.backupScope })
+      const body: GuestStartRequest = {
+        fullName: normalizeGuestName(values.fullName),
+        grade: Number(values.grade),
+        schoolName: values.schoolName.trim(),
+        parentPhone: values.parentPhone.trim(),
+        studentPhone: values.studentPhone.trim() || null,
+        consent: values.consent,
+        deviceKey: await getGuestDeviceKey(),
+        ...(retake ? { retake } : {})
+      }
+      const start = () => startGuestExamApi(academy, exam.code, body)
+      const res = await (retake ? retryWhileRetakePending(start, () => !mountedRef.current) : start())
+      const session: GuestSession = {
+        token: res.data.accessToken,
+        code: exam.code,
+        domain: academy.isLearningSpace ? '' : academy.domain,
+        isLearningSpace: academy.isLearningSpace,
+        backupScope: guestAttemptScope(
+          guestBackupScope(exam.code, normalizeGuestName(values.fullName), values.parentPhone.trim()),
+          res.data.attemptNumber
+        )
+      }
+      if (!mountedRef.current) {
+        // Left while the request was in flight: revoke the attempt, store nothing, join nothing.
+        endGuestExamApi(session).catch(() => {})
+        return
+      }
+      ownedTokenRef.current = session.token
+      setGuestSession(session)
+      await saveGuestResumePointer({
+        code: session.code,
+        domain: session.domain,
+        isLearningSpace: session.isLearningSpace,
+        backupScope: session.backupScope
+      })
+      if (res.data.showResult) enterResult(session)
+      else await runAfterStart(session, afterStart)
+    } catch (err) {
+      const offer = retake ? undefined : getGuestRetakeOffer(err)
+      if (offer) setRetakeOffer({ values, attemptNumber: offer.attemptNumber })
+      // The 401 path (token already revoked) is handled by the interceptor.
+      else if (getGuestErrorStatus(err) !== 401) setSubmitError(getGuestErrorMessage(t, err))
+    } finally {
+      startingRef.current = false
+    }
+  }
+
   const formik = useFormik<GuestInfoFormValues>({
     initialValues: INITIAL_VALUES,
     validationSchema,
-    onSubmit: async values => {
-      if (!academy || !exam) return
-      setSubmitError(undefined)
-      try {
-        // Never start on top of an older guest token (a token on a {code} route gets 403). The resumable attempt's
-        // backups stay: a different child gets a different scope, so they are never sent for this one.
-        await clearGuestSession({ keepScope: (await loadGuestResumePointer())?.backupScope })
-        const res = await startGuestExamApi(academy, exam.code, {
-          fullName: normalizeGuestName(values.fullName),
-          grade: Number(values.grade),
-          schoolName: values.schoolName.trim(),
-          parentPhone: values.parentPhone.trim(),
-          studentPhone: values.studentPhone.trim() || null,
-          consent: values.consent,
-          deviceKey: await getGuestDeviceKey()
-        })
-        const session: GuestSession = {
-          token: res.data.accessToken,
-          code: exam.code,
-          domain: academy.isLearningSpace ? '' : academy.domain,
-          isLearningSpace: academy.isLearningSpace,
-          backupScope: guestBackupScope(exam.code, normalizeGuestName(values.fullName), values.parentPhone.trim())
-        }
-        if (!mountedRef.current) {
-          // Left while the request was in flight: revoke the attempt, store nothing, join nothing.
-          endGuestExamApi(session).catch(() => {})
-          return
-        }
-        ownedTokenRef.current = session.token
-        setGuestSession(session)
-        await saveGuestResumePointer({
-          code: session.code,
-          domain: session.domain,
-          isLearningSpace: session.isLearningSpace,
-          backupScope: session.backupScope
-        })
-        await runAfterStart(session, afterStart)
-      } catch (err) {
-        // The 401 path (token already revoked) is handled by the interceptor.
-        if (getGuestErrorStatus(err) !== 401) setSubmitError(getGuestErrorMessage(t, err))
-      }
-    }
+    onSubmit: values => submitStart(values)
   })
+
+  const confirmRetake = async () => {
+    if (!retakeOffer || startingRef.current) return
+    setRetakeOffer(undefined)
+    // Same busy form (and blocked Back) as a normal submit.
+    formik.setSubmitting(true)
+    try {
+      await submitStart(retakeOffer.values, true)
+    } finally {
+      formik.setSubmitting(false)
+    }
+  }
+
+  const cancelRetake = () => {
+    setRetakeOffer(undefined)
+    setSubmitError(t('guest_attempt_closed'))
+  }
+
+  // Nobody answered (with a screen reader on, reading takes longer): close it and clear the form, so the next child on a shared tablet doesn't find this one's details.
+  useEffect(() => {
+    if (!retakeOffer || isScreenReaderOn) return
+    const timer = setTimeout(() => {
+      cancelRetake()
+      formik.resetForm()
+    }, GUEST_CHOOSER_IDLE_MS)
+    return () => clearTimeout(timer)
+  }, [retakeOffer, isScreenReaderOn])
 
   const continueResume = useCallback(async () => {
     if (!resumedSession || isContinuing || leavingRef.current) return
     setSubmitError(undefined)
     setContinuing(true)
     try {
-      await afterStart(resumedSession)
+      if (resumeShowResult) enterResult(resumedSession)
+      else await afterStart(resumedSession)
     } catch (err) {
       const kind = classifyGuestWaitError(err)
       // The session or exam is gone for good (deleted, closed, forbidden): same landing as a failed wait.
@@ -190,7 +252,7 @@ const useGuestInfo = () => {
     } finally {
       setContinuing(false)
     }
-  }, [afterStart, isContinuing, resumedSession, t])
+  }, [afterStart, enterResult, isContinuing, resumeShowResult, resumedSession, t])
 
   // "Not me": send the owner's unsent answers, revoke the resumed token, forget session and pointer, back to the
   // code screen with the code filled.
@@ -385,6 +447,9 @@ const useGuestInfo = () => {
     formik,
     gradeOptions,
     submitError,
+    retakeOffer,
+    confirmRetake,
+    cancelRetake,
     isWaiting: !!waitingSession,
     isConsentOpen,
     openConsent: () => setConsentOpen(true),

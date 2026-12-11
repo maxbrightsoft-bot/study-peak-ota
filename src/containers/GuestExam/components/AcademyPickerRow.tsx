@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Image, Text, TouchableOpacity, View } from 'react-native'
-import { Ionicons } from '@expo/vector-icons'
+import GuestIcon from './GuestIcon'
 import { TFunction } from 'i18next'
 import { ScaledSheet } from 'react-native-size-matters'
 import { palette } from '@/theme'
@@ -38,11 +38,11 @@ const AcademyPickerRow = ({ t, item, selected, onSelect }: AcademyPickerRowProps
         {imageUri ? (
           <Image source={{ uri: imageUri }} style={styles.image} onError={() => setImageFailed(true)} />
         ) : pinned ? (
-          <Ionicons name="planet-outline" size={22} color={palette.main[600]} />
+          <GuestIcon name="planet-outline" size={22} color={palette.main[600]} />
         ) : initial ? (
           <Text style={styles.initial}>{initial}</Text>
         ) : (
-          <Ionicons name="school-outline" size={20} color={palette.main[700]} />
+          <GuestIcon name="school-outline" size={20} color={palette.main[700]} />
         )}
       </View>
       <View style={styles.text}>
@@ -55,7 +55,7 @@ const AcademyPickerRow = ({ t, item, selected, onSelect }: AcademyPickerRowProps
           </Text>
         ) : null}
       </View>
-      {selected && <Ionicons name="checkmark-circle" size={22} color={palette.main[600]} />}
+      {selected && <GuestIcon name="checkmark-circle" size={22} color={palette.main[600]} />}
     </TouchableOpacity>
   )
 }

@@ -166,11 +166,63 @@ describe('deliverGuestBackup without a live token', () => {
     await AsyncStorage.setItem('grc.ABCDE', JSON.stringify(deliverable))
     mockPost.mockRejectedValueOnce({ response: { status: 401 } }).mockResolvedValueOnce({ data: { status: 1 } })
 
-    await expect(deliverGuestBackup('grc.ABCDE', session)).resolves.toBe('delivered')
+    await expect(deliverGuestBackup('grc.ABCDE', { ...session, studentExamSessionId: 3616 })).resolves.toBe('delivered')
     expect(mockPost.mock.calls.map(call => call[0])).toEqual([
       'https://api.test/api/examSession/ABCDE/answer',
       'https://api.test/api/guest-exams/ABCDE/late-answers'
     ])
+  })
+
+  it("sends attempt 1's backup through late-answers while attempt 2 is live", async () => {
+    await AsyncStorage.setItem('grc.AB12.k3x', JSON.stringify({ ...deliverable, studentExamSessionId: 11 }))
+    mockPost.mockResolvedValue({ data: { status: 1 } })
+
+    await expect(deliverGuestBackup('grc.AB12.k3x', { ...session, backupScope: 'AB12.k3x#2' })).resolves.toBe('delivered')
+
+    expect(mockPost).toHaveBeenCalledTimes(1)
+    const [url, body] = mockPost.mock.calls[0]
+    expect(url).toBe('https://api.test/api/guest-exams/ABCDE/late-answers')
+    expect(body).toEqual(expect.objectContaining({ studentExamSessionId: 11 }))
+  })
+
+  it("sends attempt 2's own backup on its live token and drops its own rollback only", async () => {
+    await AsyncStorage.setItem('grc.AB12.k3x#2', JSON.stringify({ ...deliverable, studentExamSessionId: 12 }))
+    await AsyncStorage.setItem('grb.AB12.k3x#2', '{}')
+    await AsyncStorage.setItem('grb.AB12.k3x', '{}')
+    mockPost.mockResolvedValue({ data: { status: 1 } })
+
+    await expect(flushGuestBackup({ ...session, backupScope: 'AB12.k3x#2', studentExamSessionId: 12 })).resolves.toBe(true)
+
+    expect(mockPost.mock.calls[0][0]).toBe('https://api.test/api/examSession/ABCDE/answer')
+    expect(await AsyncStorage.getAllKeys()).toEqual(['grb.AB12.k3x'])
+  })
+
+  it.each([
+    ['the live attempt is another one', 99],
+    ['the live attempt is not known yet (resumed, exam not open)', undefined]
+  ])('never uses the live token for a backup under its own key when %s', async (_, studentExamSessionId) => {
+    await AsyncStorage.setItem('grc.ABCDE', JSON.stringify(deliverable))
+    mockPost.mockResolvedValue({ data: { status: 1 } })
+
+    await expect(deliverGuestBackup('grc.ABCDE', { ...session, studentExamSessionId })).resolves.toBe('delivered')
+
+    expect(mockPost).toHaveBeenCalledTimes(1)
+    const [url, body, config] = mockPost.mock.calls[0]
+    expect(url).toBe('https://api.test/api/guest-exams/ABCDE/late-answers')
+    expect(body).toEqual(expect.objectContaining({ studentExamSessionId: 3616 }))
+    expect(config).not.toHaveProperty('guestSession')
+    expect(await AsyncStorage.getItem('grc.ABCDE')).toBeNull()
+  })
+
+  it('a backup without an attempt id (older app) uses the live token on a first attempt only', async () => {
+    mockPost.mockResolvedValue({ data: { status: 1 } })
+    await AsyncStorage.setItem('grc.ABCDE', JSON.stringify(backup))
+    await AsyncStorage.setItem('grc.ABCDE#2', JSON.stringify(backup))
+
+    await expect(deliverGuestBackup('grc.ABCDE#2', { ...session, backupScope: 'ABCDE#2' })).resolves.toBe('retry')
+    expect(mockPost).not.toHaveBeenCalled()
+    await expect(deliverGuestBackup('grc.ABCDE', session)).resolves.toBe('delivered')
+    expect(mockPost.mock.calls[0][0]).toBe('https://api.test/api/examSession/ABCDE/answer')
   })
 
   it.each([404, 410, 420])('marks the backup rejected on %i and keeps it', async status => {

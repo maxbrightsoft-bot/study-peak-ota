@@ -33,12 +33,21 @@ export type GuestStartRequest = {
   consent: boolean
   /** Persistent per-device key; never log it. */
   deviceKey: string
+  /** True: when the last attempt is over and may be repeated, start the next one. */
+  retake?: boolean
 }
 
+// `attemptNumber` (1-based) and the other retake fields below are absent on older servers.
 export type GuestStartResponse = {
   accessToken: string
   expiresAt: string
+  attemptNumber?: number
+  /** An unstarted retake behind a finished attempt: open the result instead of joining. Absent on older servers. */
+  showResult?: boolean
 }
+
+/** `POST guest-exams/retake` 200. */
+export type GuestRetakeResponse = GuestStartResponse
 
 /** `POST guest-exams/{code}/resume` 200. */
 export type GuestResumeResponse = {
@@ -47,6 +56,19 @@ export type GuestResumeResponse = {
   /** Masked server-side. */
   maskedFullName: string
   exam: GuestExamInfo
+  attemptNumber?: number
+  /** Same meaning as on the start response. */
+  showResult?: boolean
+}
+
+/** A finished attempt; `isSelected` marks the one that counts for the score. */
+export type GuestAttempt = {
+  studentExamSessionId: number
+  attemptNumber: number
+  earned: number
+  total: number
+  isProvisional: boolean
+  isSelected: boolean
 }
 
 export type GuestResultResponse = {
@@ -58,6 +80,12 @@ export type GuestResultResponse = {
   totalQuestions: number
   elapsedSeconds: number
   maskedParentPhone: string
+  attemptNumber?: number
+  canRetake?: boolean
+  /** The exam has ended and at least two attempts are finished. */
+  canSelect?: boolean
+  /** Finished attempts, newest first. */
+  attempts?: GuestAttempt[]
 }
 
 export type GuestInfoFormValues = {

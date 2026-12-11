@@ -20,6 +20,8 @@ export type GuestSession = {
   isLearningSpace: boolean
   /** Names this child's local answer backups (`grc.`/`grb.<backupScope>`); see guestBackupScope. */
   backupScope?: string
+  /** The attempt this token answers for. Unknown until the questions (or the result) load; see rememberGuestAttempt. */
+  studentExamSessionId?: number
 }
 
 /** FNV-1a 32-bit: a short, stable, non-reversible tag (not a security hash; it only keys local storage). */
@@ -44,6 +46,14 @@ const guestKeyName = (fullName: string): string => nfc(fullName).trim().replace(
 export const guestBackupScope = (code: string, fullName: string, parentPhone: string): string =>
   `${code}.${fnv1a(`${guestKeyName(fullName)}|${parentPhone.replace(/\D/g, '')}`)}`
 
+/**
+ * A later attempt keeps its answers apart from the earlier ones' (`<scope>#2`): an earlier attempt's unsent backup must
+ * never be restored into, or sent for, this one. `#` cannot be in a code or a scope's hash. Attempt 1, or an older
+ * server that sends no number, keeps the scope as it is.
+ */
+export const guestAttemptScope = (scope: string, attemptNumber?: number): string =>
+  attemptNumber && attemptNumber > 1 ? `${scope.split('#')[0]}#${attemptNumber}` : scope
+
 /** The local backup keys of a session: its own scope, or the bare code for a session without one. */
 export const guestBackupKeys = (session: Pick<GuestSession, 'code' | 'backupScope'>) => {
   const scope = session.backupScope || session.code
@@ -57,6 +67,11 @@ export const getGuestSession = (): GuestSession | undefined => currentSession
 /** Memory only (except the offline revoke queue, see GuestSession). After an app kill the resume pointer + `POST resume` issue a new one. */
 export const setGuestSession = (session: GuestSession): void => {
   currentSession = session
+}
+
+/** Notes the live session's attempt. `token`: the session it was loaded for, so a late response never marks a newer attempt. */
+export const rememberGuestAttempt = (token: string, studentExamSessionId: number): void => {
+  if (currentSession?.token === token) currentSession = { ...currentSession, studentExamSessionId }
 }
 
 const scopeOf = (key: string) => key.slice(key.indexOf('.') + 1)
@@ -138,7 +153,7 @@ export const isGuestAcademyOnlyRoute = (url: string | undefined) => {
 }
 
 /**
- * True for the routes a guest token may call (see the P2 contract): the guest result / end routes,
+ * True for the routes a guest token may call (see the P2 contract): the guest result / end / retake / select routes,
  * the Pusher auth route, and the exam routes of the guest's own code (exact case). Everything else
  * — status, results, restart, any non-exam route — never gets the guest token.
  */
@@ -147,7 +162,7 @@ export const isGuestTokenRoute = (url: string | undefined, code: string) => {
   if (segments.length < 3 || segments[0].toLowerCase() !== 'api') return false
   const area = segments[1].toLowerCase()
 
-  if (area === 'guest-exams') return segments.length === 3 && ['result', 'end'].includes(segments[2].toLowerCase())
+  if (area === 'guest-exams') return segments.length === 3 && ['result', 'end', 'retake', 'select'].includes(segments[2].toLowerCase())
   if (area === 'auth') return segments.length === 3 && segments[2].toLowerCase() === 'pusher'
   if (area === 'examsession' && segments.length === 4) {
     let pathCode = segments[2]

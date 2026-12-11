@@ -1,6 +1,6 @@
-import { classifyGuestWaitError, formatGuestElapsed, getGuestErrorMessage, isTeacherNotJoinedError, isValidGuestPhone, normalizeGuestName, parseAcademyId, sanitizeGuestCode, withStudySpaceFirst, writeCodeAt } from '../helpers'
+import { classifyGuestWaitError, formatGuestElapsed, getGuestErrorMessage, getGuestRetakeOffer, isRetakeLost, isTeacherNotJoinedError, isValidGuestPhone, normalizeGuestName, parseAcademyId, retryWhileRetakePending, sanitizeGuestCode, withStudySpaceFirst, writeCodeAt } from '../helpers'
 
-jest.mock('@/utils/helpers', () => ({ getErrorMessage: () => 'generic' }))
+jest.mock('@/utils/helpers', () => ({ getErrorMessage: (_: unknown, error: { isSilent?: boolean }) => (error?.isSilent ? '' : 'generic') }))
 
 const t = ((key: string, options?: Record<string, string>) =>
   options ? `${key}:${JSON.stringify(options)}` : key) as unknown as Parameters<typeof getGuestErrorMessage>[0]
@@ -50,6 +50,121 @@ describe('getGuestErrorMessage', () => {
     expect(getGuestErrorMessage(t, { response: { status: 400, data: { message: 'ConsentRequired' } } })).toBe('guest_consent_required')
     expect(getGuestErrorMessage(t, { response: { status: 401 } })).toBe('guest_session_ended')
     expect(getGuestErrorMessage(t, { response: { status: 500 } })).toBe('generic')
+  })
+
+  it('maps the closed exam code (403) to its own copy', () => {
+    expect(getGuestErrorMessage(t, { response: { status: 403, data: { message: 'ExamCodeClosed' } } })).toBe('guest_code_closed')
+  })
+
+  it('explains a lost connection instead of the raw axios text', () => {
+    expect(getGuestErrorMessage(t, { isAxiosError: true, message: 'Network Error' })).toBe('check_network_and_try_again')
+    expect(getGuestErrorMessage(t, { isAxiosError: true, message: 'timeout of 20000ms exceeded' })).toBe('check_network_and_try_again')
+    expect(getGuestErrorMessage(t, { isAxiosError: true, response: { status: 502 } })).toBe('generic')
+    expect(getGuestErrorMessage(t, { isAxiosError: true, isSilent: true })).toBe('')
+  })
+})
+
+describe('getGuestRetakeOffer', () => {
+  const err = (status: number, data: unknown) => ({ response: { status, data } })
+
+  it('offers a retake only when the server allows one', () => {
+    expect(getGuestRetakeOffer(err(409, { message: 'GuestAttemptClosed', canRetake: true, nextAttemptNumber: 2 }))).toEqual({ attemptNumber: 2 })
+    expect(getGuestRetakeOffer(err(409, { message: 'GuestAttemptClosed', canRetake: false }))).toBeUndefined()
+    expect(getGuestRetakeOffer(err(409, { message: 'GuestAttemptClosed' }))).toBeUndefined()
+  })
+
+  it('ignores other errors', () => {
+    expect(getGuestRetakeOffer(err(409, { message: 'GuestRetakePending', canRetake: true }))).toBeUndefined()
+    expect(getGuestRetakeOffer(err(400, { message: 'GuestAttemptClosed', canRetake: true, nextAttemptNumber: 2 }))).toBeUndefined()
+    expect(getGuestRetakeOffer(new Error('network'))).toBeUndefined()
+    expect(getGuestRetakeOffer(undefined)).toBeUndefined()
+  })
+})
+
+describe('retryWhileRetakePending', () => {
+  const conflict = (data?: unknown) => ({ response: { status: 409, data } })
+  const pending = conflict({ message: 'GuestRetakePending' })
+  // Lets the awaits between two retries run, then the 2 s wait.
+  const nextTry = () => jest.advanceTimersByTimeAsync(2000)
+
+  beforeEach(() => {
+    jest.useFakeTimers()
+    jest.spyOn(Math, 'random').mockReturnValue(0)
+  })
+  afterEach(() => {
+    jest.useRealTimers()
+    jest.restoreAllMocks()
+  })
+
+  it('adds up to 1 s of random wait, drawn anew for each retry', async () => {
+    jest.spyOn(Math, 'random').mockReturnValueOnce(0.5).mockReturnValueOnce(0.9)
+    const call = jest.fn().mockRejectedValueOnce(pending).mockRejectedValueOnce(pending).mockResolvedValue('ok')
+    const result = retryWhileRetakePending(call)
+    await jest.advanceTimersByTimeAsync(2499)
+    expect(call).toHaveBeenCalledTimes(1)
+    await jest.advanceTimersByTimeAsync(1)
+    expect(call).toHaveBeenCalledTimes(2)
+    await jest.advanceTimersByTimeAsync(2899)
+    expect(call).toHaveBeenCalledTimes(2)
+    await jest.advanceTimersByTimeAsync(1)
+    await expect(result).resolves.toBe('ok')
+  })
+
+  it('retries every 2 s while the last attempt is being saved', async () => {
+    const call = jest.fn().mockRejectedValueOnce(pending).mockRejectedValueOnce(pending).mockResolvedValue('ok')
+    const result = retryWhileRetakePending(call)
+    await jest.advanceTimersByTimeAsync(1999)
+    expect(call).toHaveBeenCalledTimes(1)
+    await nextTry()
+    await nextTry()
+    await expect(result).resolves.toBe('ok')
+    expect(call).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([
+    ['problem details', { title: 'Conflict', status: 409 }],
+    ['an unknown message', { message: 'The row was changed' }],
+    ['a plain text body', 'Conflict'],
+    ['no body', undefined]
+  ])('retries the generic 409 of the API (%s)', async (_, data) => {
+    const call = jest.fn().mockRejectedValueOnce(conflict(data)).mockResolvedValue('ok')
+    const result = retryWhileRetakePending(call)
+    await nextTry()
+    await expect(result).resolves.toBe('ok')
+    expect(call).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['GuestRetakeNotAllowed', 'GuestSelectNotAllowed', 'GuestAttemptClosed'])('does not retry the known 409 %s', async message => {
+    const error = conflict({ message })
+    const call = jest.fn().mockRejectedValue(error)
+    await expect(retryWhileRetakePending(call)).rejects.toBe(error)
+    expect(call).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([undefined, 401, 404, 429, 500])('does not retry status %s', async status => {
+    const error = status ? { response: { status, data: { message: 'GuestRetakePending' } } } : new Error('Network Error')
+    const call = jest.fn().mockRejectedValue(error)
+    await expect(retryWhileRetakePending(call)).rejects.toBe(error)
+    expect(call).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives up after 10 retries with the last error', async () => {
+    const call = jest.fn().mockRejectedValue(pending)
+    const caught = retryWhileRetakePending(call).catch(error => error)
+    await jest.advanceTimersByTimeAsync(60000)
+    await expect(caught).resolves.toBe(pending)
+    expect(call).toHaveBeenCalledTimes(11)
+  })
+
+  it('stops when the screen is gone, also during the wait', async () => {
+    let cancelled = false
+    const call = jest.fn().mockRejectedValue(pending)
+    const caught = retryWhileRetakePending(call, () => cancelled).catch(error => error)
+    await jest.advanceTimersByTimeAsync(0)
+    cancelled = true
+    await nextTry()
+    await expect(caught).resolves.toBe(pending)
+    expect(call).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -149,5 +264,20 @@ describe('classifyGuestWaitError', () => {
 
   it('500 -> transient', () => {
     expect(classifyGuestWaitError(httpError(500))).toBe('transient')
+  })
+})
+
+describe('isRetakeLost', () => {
+  it.each([
+    [undefined, false, true],
+    [500, false, true],
+    [502, false, true],
+    [504, false, true],
+    [429, true, true],
+    [429, false, false],
+    [409, true, false],
+    [404, true, false]
+  ])('status %s after lost=%s: %s', (status, wasLost, expected) => {
+    expect(isRetakeLost(status ? { response: { status } } : new Error('Network Error'), wasLost)).toBe(expected)
   })
 })

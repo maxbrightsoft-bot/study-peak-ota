@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react'
 import { ActivityIndicator, Animated, Text, TouchableOpacity, View } from 'react-native'
-import { Ionicons } from '@expo/vector-icons'
+import GuestIcon from './GuestIcon'
 import { TFunction } from 'i18next'
 import { ScaledSheet } from 'react-native-size-matters'
 import { palette } from '@/theme'
@@ -51,7 +51,7 @@ export const AcademyPickerMore = ({ t }: StatesProps) => (
 export const AcademyPickerEmpty = ({ t }: StatesProps) => (
   <View style={styles.panel} accessibilityLiveRegion="polite">
     <View style={styles.icon}>
-      <Ionicons name="search" size={22} color={palette.grey[400]} />
+      <GuestIcon name="search" size={22} color={palette.grey[400]} />
     </View>
     <Text style={styles.title}>{t('guest_academy_not_found')}</Text>
     <Text style={styles.body}>{t('guest_academy_not_found_hint')}</Text>
@@ -66,11 +66,11 @@ type ErrorProps = StatesProps & {
 export const AcademyPickerError = ({ t, message, onRetry }: ErrorProps) => (
   <View style={styles.panel} accessibilityLiveRegion="assertive">
     <View style={[styles.icon, styles.errorIcon]}>
-      <Ionicons name="alert-circle-outline" size={22} color={palette.error.main} />
+      <GuestIcon name="alert-circle-outline" size={22} color={palette.error.main} />
     </View>
     <Text style={styles.message}>{message}</Text>
     <TouchableOpacity style={styles.retry} onPress={onRetry} accessibilityRole="button">
-      <Ionicons name="refresh" size={18} color={palette.main[600]} />
+      <GuestIcon name="refresh" size={18} color={palette.main[600]} />
       <Text style={styles.retryText}>{t('retry')}</Text>
     </TouchableOpacity>
   </View>
