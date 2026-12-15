@@ -5,9 +5,7 @@ import type { ParamListBase } from "@react-navigation/native"
 import ExamResult from "@/containers/ExamResult/views"
 import { navigate, resetToHome } from "@/navigators/NavigationHelpers"
 import { Routes } from "@/navigators/RouteName"
-import withMultiStudentSessionExamResult from "@/containers/ExamResult/hocs/withMultiStudentSessionExamResult";
 import { ExamStatusView } from "@/utils/enums";
-const MultiSessionExamResult = withMultiStudentSessionExamResult(ExamResult);
 
 type Props = BottomTabScreenProps<ParamListBase>
 
@@ -86,7 +84,7 @@ const ExamResultScreen = ({ route, navigation }: Props) => {
   )
 
   return (
-    <MultiSessionExamResult
+    <ExamResult
       route={route}
       examCode={examCode}
       studentExamSessionId={studentExamSessionId}
