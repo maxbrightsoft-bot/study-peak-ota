@@ -86,7 +86,7 @@ const SlideDrawerRoot: React.FC<SlideDrawerProps> = ({
       Animated.timing(backdropOpacity, {
         toValue: visible ? 0.5 : 0,
         duration: 300,
-        useNativeDriver: false
+        useNativeDriver: true
       })
     ]).start()
 
