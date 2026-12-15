@@ -7,14 +7,22 @@ export const getOverallColor = (correctRate: number): string => {
   return '#10B981';
 };
 
+const compareQuestionOrder = (a: Question, b: Question) => {
+  const mainA = a.parentQuestionId ? (a.parentQuestionOrder ?? a.questionOrder ?? 0) : (a.questionOrder ?? 0);
+  const mainB = b.parentQuestionId ? (b.parentQuestionOrder ?? b.questionOrder ?? 0) : (b.questionOrder ?? 0);
+  if (mainA !== mainB) return mainA - mainB;
+  return (a.questionOrder ?? 0) - (b.questionOrder ?? 0);
+};
+
 export const formatDataMyAnswer = (inputData: ExamResult, categories: CategoryResponse[]) => {
+  const sortedAllQuestions = [...(inputData.questions || [])].sort(compareQuestionOrder);
   const validCategories = (categories || []).filter(
     (c: CategoryResponse) => c && c.id !== 0 && c.name && c.name.trim() !== ""
   );
   const assignedQuestionIds = new Set<number>();
   const questionsByCategory: FormatDataMyAnswer[] = validCategories.map(
     (category: CategoryResponse): FormatDataMyAnswer => {
-      const questions = (inputData.questions || []).filter((question: Question) => {
+      const questions = sortedAllQuestions.filter((question: Question) => {
         const matches = category.questionIds?.includes(question.id);
         if (matches) assignedQuestionIds.add(question.id);
         return matches;
@@ -26,7 +34,7 @@ export const formatDataMyAnswer = (inputData: ExamResult, categories: CategoryRe
     }
   ).filter(group => group.questions.length > 0);
 
-  const uncategorizedQuestions = (inputData.questions || []).filter(
+  const uncategorizedQuestions = sortedAllQuestions.filter(
     (q: Question) => !assignedQuestionIds.has(q.id)
   );
 
@@ -41,6 +49,8 @@ export const formatDataMyAnswer = (inputData: ExamResult, categories: CategoryRe
       questions: uncategorizedQuestions,
     });
   }
+
+  questionsByCategory.sort((a, b) => compareQuestionOrder(a.questions[0], b.questions[0]));
 
   return questionsByCategory;
 };

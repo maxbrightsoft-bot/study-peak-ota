@@ -94,19 +94,20 @@ const MyAnswer: FC<Props> = ({ data, categories, effectSize, onCreateNote, onCre
       <View key={item.id}>
         {subOverall?.length > 0 && isVisible && hasSubcategory && (
           <View style={styles.groupHeader}>
-            <View style={styles.groupHeaderColumn1}>
-              <Text style={styles.subcategoryText}>
-                {subcategory?.name}
-              </Text>
+            <Text style={styles.subcategoryText}>
+              {subcategory?.name}
+            </Text>
+            <View style={styles.groupHeaderTimeRow}>
+              <View style={styles.column1} />
+              <View style={styles.column2} />
+              <View style={styles.column3}>
+                <Text style={styles.groupHeaderTime}>{subOverall?.[indexQuestionGroup]?.solvedTime}</Text>
+              </View>
+              <View style={styles.column4}>
+                <Text style={styles.groupHeaderTime}>{subOverall[indexQuestionGroup]?.diffTime}</Text>
+              </View>
+              <View style={styles.column5} />
             </View>
-            <View style={styles.groupHeaderColumn2} />
-            <View style={styles.groupHeaderColumn3}>
-              <Text style={styles.groupHeaderTime}>{subOverall?.[indexQuestionGroup]?.solvedTime}</Text>
-            </View>
-            <View style={styles.groupHeaderColumn4}>
-              <Text style={styles.groupHeaderTime}>{subOverall[indexQuestionGroup]?.diffTime}</Text>
-            </View>
-            <View style={styles.groupHeaderColumn5} />
           </View>
         )}
 
@@ -124,10 +125,6 @@ const MyAnswer: FC<Props> = ({ data, categories, effectSize, onCreateNote, onCre
                     {questionTypeNames}
                   </Text>
                 </View>
-                <View style={styles.questionTypeEmptyColumn} />
-                <View style={styles.questionTypeEmptyColumn} />
-                <View style={styles.questionTypeEmptyColumn} />
-                <View style={styles.questionTypeEmptyColumn} />
               </View>
             )
           )
@@ -151,7 +148,7 @@ const MyAnswer: FC<Props> = ({ data, categories, effectSize, onCreateNote, onCre
     <View style={styles.headerRow}>
       <View style={styles.column1}>
         <Text style={styles.headerText}>
-          {t('problem_number')}
+          {t('answer')}
         </Text>
       </View>
       <View style={styles.column2}>
@@ -314,37 +311,14 @@ const styles = ScaledSheet.create({
     overflow: 'hidden'
   },
   groupHeader: {
+    flexDirection: 'column',
+    gap: '4@ms',
+    paddingVertical: '6@ms',
+    paddingHorizontal: '12@ms'
+  },
+  groupHeaderTimeRow: {
     flexDirection: 'row',
-    paddingVertical: '4@ms',
-    paddingHorizontal: '12@ms',
-    minHeight: '32@ms'
-  },
-  groupHeaderColumn1: {
-    flex: 1.2,
-    justifyContent: 'center',
-    paddingHorizontal: '4@ms'
-  },
-  groupHeaderColumn2: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: '4@ms'
-  },
-  groupHeaderColumn3: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: '4@ms'
-  },
-  groupHeaderColumn4: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: '4@ms'
-  },
-  groupHeaderColumn5: {
-    flex: 1.5,
-    paddingHorizontal: '4@ms'
+    alignItems: 'center'
   },
   subcategoryText: {
     fontSize: '12@ms',
@@ -365,7 +339,7 @@ const styles = ScaledSheet.create({
     minHeight: '28@ms'
   },
   questionTypeColumn: {
-    flex: 1.2,
+    flex: 1,
     justifyContent: 'center',
     paddingHorizontal: '4@ms'
   },

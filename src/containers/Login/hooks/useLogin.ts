@@ -97,7 +97,7 @@ const useLogin = () => {
         redirectUrl = pendingRedirectUrl;
         redirectParams = pendingRedirectParams;
       } else if (isFirstLogin && isAcademy) {
-        redirectUrl = Platform.OS === 'ios' ? Routes.Auth.Home : Routes.Auth.Onboarding;
+        redirectUrl = Routes.Auth.Onboarding;
       } else if (redirectUrlProp) {
         redirectUrl = redirectUrlProp;
       } else if (isAcademy) {
