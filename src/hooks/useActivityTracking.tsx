@@ -6,52 +6,134 @@ import { useEffect, useCallback } from "react";
 import useServerTime from "./useServerTime";
 import useAuthStore from "@/store/useAuthStore";
 import useAppStore from "@/store/useAppStore";
-import { getGuestSession } from "@/containers/GuestExam/utils/guestSession";
+import { isSessionSwitching } from "@/services/api/sessionGuard";
+import { AcademyHeaders, NoAcademyHeaders } from "@/utils/constants";
+import NetInfo from "@react-native-community/netinfo";
 
-class TrackingManager {
-  private queue: CreateActivityRequest[] = [];
+// Events kept per student while they can not be sent (the send failed, or the student signed out)
+const MAX_QUEUE = 30;
+// After a sign-in, send what the student left behind once the new session has settled
+const SIGN_IN_FLUSH_DELAY_MS = 1000;
+
+type TrackingOwner = { id?: number | string; academyDomain?: string | null; isLearningSpace?: boolean };
+
+/** Who the events belong to: the same id in another academy or in study space is another student. Null = signed out */
+export const ownerKey = (user?: TrackingOwner | null): string | null =>
+  user ? `${user.isLearningSpace ? "ls" : "ac"}|${user.academyDomain ?? ""}|${user.id}` : null;
+
+type OwnerQueue = { academyDomain: string; isLearningSpace: boolean; events: CreateActivityRequest[] };
+
+/** Over the limit, the oldest error events go first, so the student's work (answers, submit) is kept */
+const trimQueue = (events: CreateActivityRequest[]): CreateActivityRequest[] => {
+  const kept = [...events];
+  while (kept.length > MAX_QUEUE) {
+    const oldestError = kept.findIndex(e => e.action === ActivityAction.Error);
+    kept.splice(oldestError >= 0 ? oldestError : 0, 1);
+  }
+  return kept;
+};
+
+const academyHeadersOf = ({ academyDomain, isLearningSpace }: OwnerQueue): Record<string, string> => {
+  if (isLearningSpace) return { [NoAcademyHeaders]: "true" };
+  return academyDomain ? { [AcademyHeaders]: academyDomain } : {};
+};
+
+export class TrackingManager {
+  // One list per student, so one student's events are never sent with another student's sign-in
+  private queues = new Map<string, OwnerQueue>();
   private timer: any = null;
   private isProcessing = false;
+  private unwatch?: () => void;
+  private unwatchNetwork?: () => void;
 
-  async add(event: CreateActivityRequest) {
-    // A guest (nobody signed in) is not tracked: the guest token may only call its exam routes.
-    if (getGuestSession() && !useAuthStore.getState().user) return;
-    this.queue.push(event);
-    if (this.queue.length >= 10 && !this.isProcessing) {
+  /** The owner is whoever is signed in when the event is made. Nobody signed in (a guest too): not tracked */
+  async add(event: CreateActivityRequest, owner: TrackingOwner | null = useAuthStore.getState()?.user) {
+    const key = ownerKey(owner);
+    if (!owner || !key) return;
+    const queue = this.queues.get(key) ?? {
+      academyDomain: owner.academyDomain ?? "",
+      isLearningSpace: !!owner.isLearningSpace,
+      events: []
+    };
+    queue.events = trimQueue([...queue.events, event]);
+    this.queues.set(key, queue);
+    if (queue.events.length >= 10 && !this.isProcessing) {
       await this.flush();
     } else if (!this.timer && !this.isProcessing) {
       this.timer = setTimeout(() => this.flush(), 5000);
     }
   }
 
+  /** Sends the events of the student signed in now */
   async flush() {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (this.queue.length === 0 || this.isProcessing) return;
+    const key = ownerKey(useAuthStore.getState().user);
+    const queue = key ? this.queues.get(key) : undefined;
+    if (!key || !queue?.events.length) return;
+    // During an account switch the token and the signed-in student may not match yet. Skipped: try again later,
+    // so the kept events don't wait for the next event
+    if (this.isProcessing || isSessionSwitching()) {
+      this.timer = setTimeout(() => this.flush(), 5000);
+      return;
+    }
 
     this.isProcessing = true;
-    const eventsToSend = [...this.queue];
-    this.queue = [];
+    const eventsToSend = queue.events;
+    queue.events = [];
 
     try {
-      await createActivyityBulkApi(eventsToSend);
+      await createActivyityBulkApi(eventsToSend, academyHeadersOf(queue));
     } catch (err: any) {
       const status = err?.response?.status;
       if (status !== 409 && status !== 400 && status !== 512) {
-        console.error("Bulk track failed:", err);
-        if (this.queue.length < 30) {
-          this.queue = [...eventsToSend, ...this.queue];
-        }
+        // 401: the session ended meanwhile; not an error, the events wait for this student's next sign-in
+        if (status !== 401) console.error("Bulk track failed:", err);
+        // Back to the student they were sent for, even if someone else signed in while waiting
+        queue.events = trimQueue([...eventsToSend, ...queue.events]);
       }
     } finally {
       this.isProcessing = false;
     }
   }
+
+  /** Once: when a student signs in, send what they left behind without waiting for a new event */
+  watchSignIn() {
+    // A store without subscribe (some test mocks) leaves only the 5 s timer
+    if (this.unwatch || typeof useAuthStore.subscribe !== "function") return;
+    let lastKey = ownerKey(useAuthStore.getState()?.user);
+    this.unwatch = useAuthStore.subscribe((state: any) => {
+      const key = ownerKey(state?.user);
+      if (key === lastKey) return;
+      lastKey = key;
+      if (key) setTimeout(() => this.flush(), SIGN_IN_FLUSH_DELAY_MS);
+    });
+  }
+
+  /** Once: when the network comes back, send what was kept while offline without waiting for a new event */
+  watchNetwork(): () => void {
+    if (!this.unwatchNetwork) {
+      let wasOnline: boolean | undefined;
+      const stop = NetInfo.addEventListener(state => {
+        const isOnline = !!state.isConnected && state.isInternetReachable !== false;
+        // The first report is the state on subscribing, not a change (same rule as useOnReconnect)
+        if (wasOnline === false && isOnline) this.flush();
+        wasOnline = isOnline;
+      });
+      this.unwatchNetwork = () => {
+        stop();
+        this.unwatchNetwork = undefined;
+      };
+    }
+    return this.unwatchNetwork;
+  }
 }
 
 const trackingManager = new TrackingManager();
+trackingManager.watchSignIn();
+trackingManager.watchNetwork();
 
 type Props = {
   screen?: AppScreen;
@@ -131,7 +213,8 @@ export const useActivityTracking = (props?: Props) => {
     };
 
     console.log("track event", event)
-    await trackingManager.add(event);
+    // The student signed in when the event happened, not when it is queued
+    await trackingManager.add(event, user);
   }, [screen]);
 
   const trackError = useCallback((error: any, context?: any) => {
@@ -166,6 +249,8 @@ export const trackErrorStandalone = async (error: any, context?: {
   resourceId?: string
   metaData?: Record<string, any>
 }) => {
+  // A request that got no response (offline): the server saw nothing, and offline it fills the queue
+  if (error?.config && !error?.response) return;
   try {
     const user = useAuthStore.getState().user;
     const deviceInfo = await getDeviceInfo()
@@ -188,7 +273,7 @@ export const trackErrorStandalone = async (error: any, context?: {
       }),
       ...deviceInfo,
     }
-    await trackingManager.add(event)
+    await trackingManager.add(event, user)
   } catch {
     // Silently ignore tracking failures
   }

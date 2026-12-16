@@ -1,3 +1,5 @@
+import { isTeacherNotJoinedError } from "@/containers/GuestExam/configs/helpers";
+import { ExamStatus } from "./constants";
 import { ScheduleFormData, ScheduleRequest } from "./type";
 
 export const formatTime = (t: any, timeInMilliseconds: number) => {
@@ -33,3 +35,38 @@ export const convertScheduleFormToRequest = (scheduleFrom: ScheduleFormData) => 
     
     return schedule
 }
+
+// The join's refusals are 420 (not found, closed, ended); 404 is kept in case a proxy answers it
+export const isExamGoneError = (error: any) => [404, 420].includes(error?.response?.status);
+// Another join of this attempt won the row: that one went through, so this student is in
+export const isJoinConflict = (error: any) => error?.response?.status === 409;
+
+/** Joins from the lobby: a conflict means another join of this attempt went through; a dropped request is tried once more */
+export const joinFromLobby = async (join: () => Promise<unknown>): Promise<void> => {
+  try {
+    await join();
+  } catch (error: any) {
+    if (isJoinConflict(error)) return;
+    if (isExamGoneError(error)) throw error;
+    try {
+      await join();
+    } catch (retryError: any) {
+      if (!isJoinConflict(retryError)) throw retryError;
+    }
+  }
+};
+
+export type LobbyProbe =
+  | { ok: true; status?: ExamStatus; isLate?: boolean }
+  | { ok: false; error: unknown };
+
+/**
+ * What the member_removed fallback does with its join: enter the exam, keep waiting, or give up.
+ * Only a refusal means the exam is gone. A conflict (start-exam's join won), the teacher reloading their page,
+ * or a network error keeps the wait
+ */
+export const classifyProbe = (probe: LobbyProbe): "enter" | "wait" | "gone" => {
+  if (probe.ok) return probe.status !== ExamStatus.Pending || probe.isLate ? "enter" : "wait";
+  if (isTeacherNotJoinedError(probe.error) || !isExamGoneError(probe.error)) return "wait";
+  return "gone";
+};

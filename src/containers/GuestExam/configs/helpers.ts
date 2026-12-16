@@ -96,7 +96,10 @@ export const getGuestErrorMessage = (t: Translate, error: unknown) => {
   const status = getGuestErrorStatus(error)
   if (status === 429) return t('guest_too_many_requests')
   if (status === 401) return t('guest_session_ended')
-  const code = (error as { response?: { data?: { message?: unknown } } })?.response?.data?.message
+  const data = (error as { response?: { data?: { message?: unknown; retakeAfterLive?: unknown } } })?.response?.data
+  const code = data?.message
+  // Finished, and the live part of a self-paced code is running: another attempt opens when it ends
+  if (status === 409 && code === GUEST_ATTEMPT_CLOSED && data?.retakeAfterLive === true) return t('guest_retake_after_live')
   if (typeof code === 'string' && GUEST_ERROR_KEYS[code]) return t(GUEST_ERROR_KEYS[code])
   // Called first: it also reports the error, and answers '' for a silent one.
   const message = getErrorMessage(t, error)

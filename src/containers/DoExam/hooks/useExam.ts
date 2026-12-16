@@ -41,6 +41,7 @@ import { triggerOfflineSync } from '@/services/offlineSync';
 import { getGuestSession, GuestSession, rememberGuestAttempt } from '@/containers/GuestExam/utils/guestSession';
 import { readExtraDuration } from '../config/parsePusherPayload';
 import { applyServerPause } from '../config/pauseSync';
+import { followsLiveTimer, isAttemptPaused } from '../config/liveEvents';
 
 const ENDED_CHECK_RETRY_MS = 3000;
 
@@ -760,6 +761,11 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     setLoading(false);
   };
 
+  // An own-timer (late) attempt doesn't follow the live part's end / pause (self-paced sessions), but it takes
+  // the extra time like every unfinished attempt. Decide on the attempt, not on the payload's `selfPaced`.
+  // The handlers are rebuilt on every render (examHandlersRef), so `exam` is current here.
+  const isOwnTimerAttempt = () => !followsLiveTimer(exam);
+
   const handleTeacherAddDurationExam = (data: any) => {
     const duration = readExtraDuration(data);
     if (!duration) return;
@@ -792,7 +798,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
   };
 
   const handleTeacherPauseResumeExam = (data: any) => {
-    if (!data) return;
+    if (!data || isOwnTimerAttempt()) return;
 
     const item = JSON.parse(data);
     toast.info(t(item.status === ExamStatus.Paused ? "exam_has_been_paused" : "exam_has_been_resumed"));
@@ -824,7 +830,8 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     return () => visit > 0 && visit === visitRef.current;
   };
 
-  const handleTeacherFinishExam = async (data?: any) => {
+  // byOwnStatus: the attempt's own status already said it is over (checkExamEnded); a live end event must not end an own-timer attempt
+  const handleTeacherFinishExam = async (data?: any, byOwnStatus = false) => {
     const isStillOnExam = trackVisit();
     if (data?.isDelete) {
       handleCloseLiveResultDialog();
@@ -833,7 +840,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
 
       exitExam();
     } else {
-      if (isEnding) return;
+      if (isEnding || (!byOwnStatus && isOwnTimerAttempt())) return;
       handleStopAlarm()
 
       try {
@@ -895,7 +902,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     try {
       const data = (await getQuestionExam(examCode)).data?.data;
       const status = data?.isLate ? data.lateStatus : data?.status;
-      if (status === ExamStatus.Completed && isStillOnExam()) await handleTeacherFinishExam();
+      if (status === ExamStatus.Completed && isStillOnExam()) await handleTeacherFinishExam(undefined, true);
     } catch {
       // Often the network is only just back: ask once more, then wait for the next reconnect.
       if (!isRetry && isStillOnExam())
@@ -984,7 +991,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
 
   examHandlersRef.current = {
     [ExamEvent.AddExtraDuration]: handleTeacherAddDurationExam,
-    [ExamEvent.TerminateExam]: handleTeacherFinishExam,
+    [ExamEvent.TerminateExam]: (data: any) => handleTeacherFinishExam(data),
     [ExamEvent.PauseResumeExam]: handleTeacherPauseResumeExam,
     [ExamEvent.RestartExam]: handleTeacherRestartExam
   }
@@ -1150,7 +1157,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
 
   const handleSolveItLater = useCallback(async () => {
     setOpenUnsolvedLeaveDialog(false)
-    if (exam && exam.status !== ExamStatus.Paused && exam.lateStatus !== ExamStatus.Paused) {
+    if (exam && !isAttemptPaused(exam)) {
       try {
         await flushPendingAnswers();
         const nowTime = getServerNow()

@@ -44,6 +44,13 @@ describe('isValidGuestPhone', () => {
 })
 
 describe('getGuestErrorMessage', () => {
+  it('says a retake opens after the live part when the server says so', () => {
+    const closed = (data: object) => ({ response: { status: 409, data: { message: 'GuestAttemptClosed', canRetake: false, ...data } } })
+    expect(getGuestErrorMessage(t, closed({ retakeAfterLive: true }))).toBe('guest_retake_after_live')
+    expect(getGuestErrorMessage(t, closed({ retakeAfterLive: false }))).toBe('guest_attempt_closed')
+    expect(getGuestErrorMessage(t, closed({}))).toBe('guest_attempt_closed')
+  })
+
   it('maps 429 to the friendly wait message and BE codes to copy', () => {
     expect(getGuestErrorMessage(t, { response: { status: 429, data: 'Too many requests.' } })).toBe('guest_too_many_requests')
     expect(getGuestErrorMessage(t, { response: { status: 404, data: { message: 'InvalidExamCode' } } })).toBe('guest_code_invalid')

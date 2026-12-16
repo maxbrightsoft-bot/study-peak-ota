@@ -20,6 +20,9 @@ import { startTextbook } from "@/containers/Textbook/apiClients/textbookService"
 import { AlarmType, OrderBy } from "@/utils/enums";
 import useAlarm from "@/layouts/hooks/useAlarm";
 import { ScrollView } from "react-native";
+import { classifyProbe, joinFromLobby, LobbyProbe } from "../configs/helpers";
+
+const START_EXAM_GRACE_MS = 1500;
 
 const useProblemSolving = () => {
   const user = useAuthStore(state => state.user)
@@ -41,6 +44,12 @@ const useProblemSolving = () => {
   const channel = useRef<PusherChannel>(null);
   const channelName = useRef<string>(null)
   const studentChannel = useRef<PusherChannel>(null);
+  // Set once the lobby is being left for the exam, so start-exam and the member_removed fallback do not both join and navigate
+  const leavingLobbyRef = useRef(false);
+  // Bumped when the lobby is left or a new code is entered: a handler still waiting on an old lobby stops
+  const lobbyGenRef = useRef(0);
+  // The member_removed fallback's join while it runs: start-exam waits for it before leaving, so the two joins don't overlap
+  const fallbackJoinRef = useRef<Promise<unknown> | undefined>(undefined);
   const studentChannelName = useRef<string>(null);
   const isBelongAcademy = !!user && user.academyDomain && !user.isLearningSpace;
   const [openConfirmDialog, setOpenConfirmDialog] = useState<boolean>(false);
@@ -181,6 +190,7 @@ const useProblemSolving = () => {
   }
 
   const openCloseModal = (bool?: boolean) => {
+    lobbyGenRef.current++;
     setCodeExam("");
     setOpen(bool !== undefined ? bool : prev => !prev);
     setIsCheckTeacherStart(false);
@@ -192,6 +202,8 @@ const useProblemSolving = () => {
       return;
     }
 
+    lobbyGenRef.current++;
+    leavingLobbyRef.current = false;
     try {
       const res = await apiJoinExam(code);
       let status = res.data?.data?.status;
@@ -231,24 +243,81 @@ const useProblemSolving = () => {
     openCloseModal();
   };
 
-  const handleTeacherStartExam = (data: any) => {
+  const handleTeacherStartExam = async (data: any) => {
+    if (data?.selfPaced) {
+      // A self-paced open starts no timer for the lobby: join again so this student's own timer starts, then enter
+      if (leavingLobbyRef.current) return;
+      leavingLobbyRef.current = true;
+      const code = codeExam;
+      const lobbyGen = lobbyGenRef.current;
+      try {
+        await joinFromLobby(() => apiJoinExam(code));
+        if (lobbyGen !== lobbyGenRef.current) return;
+        openCloseModal(false);
+        navigate(Routes.Auth.DoExam, { examCode: code });
+      } catch (error: any) {
+        if (lobbyGen !== lobbyGenRef.current) return;
+        toast.error(getErrorMessage(t, error));
+        setIsCheckTeacherStart(false);
+      }
+      return;
+    }
+    if (data.Status !== ExamStatus.Pending) {
+      if (leavingLobbyRef.current) return;
+      leavingLobbyRef.current = true;
+    }
     openCloseModal(false)
     if (data.Status === ExamStatus.Pending) {
       setIsCheckTeacherStart(true);
-    } else if (data.Status === ExamStatus.InProgress) {
-      navigate(Routes.Auth.DoExam, { examCode: codeExam });
+      return;
+    }
+    const code = codeExam;
+    const lobbyGen = lobbyGenRef.current;
+    // The fallback may still be joining: leave after it, so the exam page does not race it
+    await fallbackJoinRef.current?.catch(() => {});
+    if (lobbyGen !== lobbyGenRef.current) return;
+    if (data.Status === ExamStatus.InProgress) {
+      navigate(Routes.Auth.DoExam, { examCode: code });
     } else if (data.Status === ExamStatus.Completed) {
-      navigate(Routes.Auth.ExamResult, { examCode: codeExam });
+      navigate(Routes.Auth.ExamResult, { examCode: code });
     }
   };
 
-  const handleMemberRemoved = (member: any) => {
+  const handleMemberRemoved = async (member: any) => {
     const isCheckTeacherOut =
       member?.id && member?.info && member.info.isTeacher;
-    if (isCheckTeacherOut) {
-      toast.warning(t("the_teacher_has_closed_or_deleted_the_exam"));
-      setIsCheckTeacherStart(false);
+    if (!isCheckTeacherOut) return;
+    // The teacher's page leaves right after starting or opening the exam, and Pusher may deliver that before start-exam:
+    // ask the server where the exam stands before giving up the wait
+    // Give start-exam a moment first: when it comes, it leads
+    const code = codeExam;
+    const lobbyGen = lobbyGenRef.current;
+    await new Promise(resolve => setTimeout(resolve, START_EXAM_GRACE_MS));
+    if (leavingLobbyRef.current || lobbyGen !== lobbyGenRef.current) return;
+    const join = apiJoinExam(code);
+    fallbackJoinRef.current = join;
+    let probe: LobbyProbe;
+    try {
+      const data = (await join as any).data?.data;
+      probe = { ok: true, status: data?.status || data?.lateStatus, isLate: data?.isLate };
+    } catch (error) {
+      probe = { ok: false, error };
+    } finally {
+      if (fallbackJoinRef.current === join) fallbackJoinRef.current = undefined;
     }
+    if (lobbyGen !== lobbyGenRef.current) return;
+    const outcome = classifyProbe(probe);
+    // Still waiting (the teacher is back in the channel, or the reply was not a refusal): keep waiting
+    if (outcome === "wait") return;
+    if (outcome === "enter") {
+      if (leavingLobbyRef.current) return;
+      leavingLobbyRef.current = true;
+      openCloseModal(false);
+      navigate(Routes.Auth.DoExam, { examCode: code });
+      return;
+    }
+    toast.warning(t("the_teacher_has_closed_or_deleted_the_exam"));
+    setIsCheckTeacherStart(false);
   };
 
   const cleanupPusher = () => {
@@ -272,6 +341,11 @@ const useProblemSolving = () => {
       toast.error(getErrorMessage(t, error));
     }
   };
+
+  // Leaving the screen ends any lobby wait still pending
+  useEffect(() => () => {
+    lobbyGenRef.current++;
+  }, []);
 
   useEffect(() => {
     handleGetScheduleCount();

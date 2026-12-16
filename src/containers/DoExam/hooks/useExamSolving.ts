@@ -23,6 +23,7 @@ import { examBackupKeys } from "../config/backupKeys";
 import { deliverGuestBackup } from "@/containers/GuestExam/utils/guestBackup";
 import type { GuestSession } from "@/containers/GuestExam/utils/guestSession";
 import { classifyAnswerOutcome, isAttemptRemovedOutcome, isExamPausedOutcome, markBackupKeyActive, settleBackup, waitForBackupFlight } from "@/utils/helpers/answerBackup";
+import { isAttemptPaused } from "../config/liveEvents";
 
 /** Bounds the backup re-send before a manual finish: offline, the backup simply stays for the app flusher. */
 const FINISH_FLUSH_TIMEOUT_MS = 5000;
@@ -782,7 +783,8 @@ const useExamSolving = (props: Props) => {
 
   // A 423 (paused) leaves the backup waiting: resend it as soon as the teacher resumes.
   // Same edge as the web exam screen (touchstudyfe TouchStudy.Student useExamSolving): change both together.
-  const isPaused = exam?.status === ExamStatus.Paused || exam?.lateStatus === ExamStatus.Paused;
+  // A late attempt's own pause, not the live part's status read at load (that one never changes for it)
+  const isPaused = isAttemptPaused(exam);
   const wasPausedRef = useRef(isPaused);
   useEffect(() => {
     const resumed = wasPausedRef.current && !isPaused;
