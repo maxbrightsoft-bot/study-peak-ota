@@ -5,5 +5,4 @@ export type UserInfo = {
   grade: number
   major: string | null
   fullName: string
-  nickname?: string
 }

@@ -2,7 +2,7 @@ import useAuthStore from "@/store/useAuthStore"
 import { getErrorMessage, toast, utcToLocalTime } from "@/utils/helpers"
 import { CategoryResponse, EffectSize, ExamResult, LongTimeSpendQuestion, NoteResponse, Question, QuestionData, TextbookResult, TimelyOrderQuestion } from "@/utils/types"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ExamStatus, ExamStatusView, ProblemKey } from "@/utils/enums"
+import { ExamStatus, ProblemKey } from "@/utils/enums"
 import { captureRef } from 'react-native-view-shot'
 import RNFS from 'react-native-fs';
 import { useTranslation } from "react-i18next"
@@ -34,11 +34,10 @@ type Props = {
   wrongNoteReviewerName?: string
   wrongNoteReviewedAt?: string
   onWrongNoteConsumed?: () => void
-  initialTab?: ExamStatusView
   onClose?: () => void
 }
 
-const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSessionId, studentExamSessionId, initialTab, onClose, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, onWrongNoteConsumed }: Props) => {
+const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSessionId, studentExamSessionId, onClose, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, onWrongNoteConsumed }: Props) => {
   const { t } = useTranslation()
   const contentRef = useRef<View>(null)
   const user = useAuthStore(state => state.user)
@@ -60,7 +59,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
     useState<TextbookResult>()
   const [selectedQuestion, setSelectedQuestion] = useState<QuestionData>()
   const [errorMessage, setErrorMessage] = useState<string>()
-  const [examStatusView, setExamStatusView] = useState(initialTab ?? examStatusViewOptions(t, chapterId)[0].value)
+  const [examStatusView, setExamStatusView] = useState(examStatusViewOptions(t, chapterId)[0].value)
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [isOpenConfirmRestartExamDialog, setIsOpenConfirmRestartExamDialog] = useState(false)
   const [openActionMenu, setOpenActionMenu] = useState(false)
@@ -132,22 +131,15 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
   useFocusEffect(
     useCallback(() => {
       getDataRef.current()
-      if (initialTab !== undefined && initialTab !== null) {
-        setExamStatusView(initialTab)
-      }
       return () => {
-        setExamStatusView(initialTab ?? examStatusViewOptions(t, chapterId)[0].value);
+        setExamStatusView(examStatusViewOptions(t, chapterId)[0].value);
       };
-    }, [chapterId, textbookId, initialTab])
+    }, [chapterId, textbookId])
   );
 
   useEffect(() => {
-    if (initialTab !== undefined && initialTab !== null) {
-      setExamStatusView(initialTab);
-    } else {
-      setExamStatusView(examStatusViewOptions(t, chapterId)[0].value);
-    }
-  }, [chapterId, textbookId, initialTab, t]);
+    setExamStatusView(examStatusViewOptions(t, chapterId)[0].value);
+  }, [chapterId, textbookId, t]);
 
   const handleChangeExamStatusView = (value: any) => {
     setExamStatusView(value)

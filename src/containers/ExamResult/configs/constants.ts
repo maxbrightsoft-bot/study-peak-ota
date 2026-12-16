@@ -47,10 +47,6 @@ export const examStatusViewOptions = (t: any, chapterId?: number) => chapterId ?
     {
         label: t('incorrect_answer_notes'),
         value: ExamStatusView.IncorrectAnswerNotes
-    },
-    {
-        label: t('exam_talk') || t('comments') || '시험톡',
-        value: ExamStatusView.Comments
     }
 ]
 

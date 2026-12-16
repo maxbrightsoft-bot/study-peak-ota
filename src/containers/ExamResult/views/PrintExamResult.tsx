@@ -17,7 +17,7 @@ import { palette, TYPO } from '@/theme'
 import MyOverall from '@/containers/MyOverall'
 
 interface Props {
-  contentRef: RefObject<View | null> | RefObject<View>
+  contentRef: RefObject<View>
   resultData?: ExamResult
   textbookResult?: TextbookResult
   categoryResponses: CategoryResponse[]
@@ -91,7 +91,6 @@ const PrintExamResult: FC<Props> = ({
           : resultData && (
               <MyOverall
                 resultData={resultData}
-                examCode=""
                 isPrint={true}
                 overallChartContainerProps={overallChartContainer}
                 categoriesOverallChartContainerProps={categoriesOverallChartContainer}
@@ -105,6 +104,8 @@ const PrintExamResult: FC<Props> = ({
           ? textbookResult && (
               <TextbookQuestionAnalysis
                 longTimeSpend={longTimeSpend}
+                openProblem={openProblem}
+                setOpenProblem={setOpenProblem}
                 categoryResponses={categoryResponses}
                 resultData={textbookResult}
                 isPrint={true}

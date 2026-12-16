@@ -1,9 +1,4 @@
-import {
-  getListNoteApi,
-  getListNotificationApi,
-  getStudentAnnouncementsApi,
-  getTotalNumberUnreadAnnouncementsApi
-} from '../apiClients'
+import { getListNoteApi, getListNotificationApi } from '../apiClients'
 import { OrderBy, SortBy } from '../configs/constants'
 import { Notification, NoteResponse } from '@/utils/types'
 import { getDataStorage, setDataStorage } from '@/utils/storage'
@@ -32,6 +27,7 @@ export const useHomeNotice = () => {
 
   const handleOpenNoticeDialog = async () => {
     setOpenNoticeDialog(true)
+    setUnreadNoticeCount(0)
     await setDataStorage(getNoticeStorageKey(), moment().toISOString())
   }
 
@@ -44,7 +40,7 @@ export const useHomeNotice = () => {
     }
 
     try {
-      const [noticesRes, notesRes, annRes, unreadRes] = await Promise.allSettled([
+      const [noticesRes, notesRes] = await Promise.allSettled([
         getListNotificationApi({
           sortColumnDirection: OrderBy.DESC,
           sortColumnName: SortBy.CreatedAt,
@@ -56,14 +52,7 @@ export const useHomeNotice = () => {
           sortColumnName: SortBy.CreatedAt,
           pageSize: 20,
           currentPage: 1
-        }),
-        getStudentAnnouncementsApi({
-          sortColumnDirection: OrderBy.DESC,
-          sortColumnName: SortBy.CreatedAt,
-          pageSize: 20,
-          currentPage: 1
-        }),
-        getTotalNumberUnreadAnnouncementsApi()
+        })
       ])
 
       const notiItems: Notification[] =
@@ -71,9 +60,6 @@ export const useHomeNotice = () => {
 
       const noteRawItems: NoteResponse[] =
         notesRes.status === 'fulfilled' ? (notesRes.value.data?.items ?? []) : []
-
-      const annRawItems: any[] =
-        annRes.status === 'fulfilled' ? (annRes.value.data?.items ?? []) : []
 
       const noteItems: Notification[] = noteRawItems.map(i => ({
         id: i.id,
@@ -84,56 +70,24 @@ export const useHomeNotice = () => {
         isNote: true
       }))
 
-      const examCommentNotis: Notification[] = annRawItems
-        .filter(a => a.resource === "ExamComment" || a.type === "ReceivedExamComment" || a.type === "ReceivedExamCommentMention")
-        .map(a => {
-          const extraStr = typeof a.extraData === 'string' ? a.extraData : (typeof a.data?.data === 'string' ? a.data.data : "")
-          const extra = extraStr.split("|")
-          return {
-            id: a.id,
-            content: a.data?.content || extra[3] || a.content || "",
-            name: a.data?.senderFullName || a.name || "",
-            createdAt: a.createdAt ?? "",
-            notificationTypes: [],
-            isNote: false,
-            isExamComment: true,
-            examSessionId: extra[0] ? Number(extra[0]) : undefined,
-            commentId: extra[1] ? Number(extra[1]) : undefined,
-            parentCommentId: extra[2] ? Number(extra[2]) : null,
-            examCode: extra[4] || ""
-          }
-        })
-
-      const items: Notification[] = [...notiItems, ...noteItems, ...examCommentNotis]
+      const items: Notification[] = [...notiItems, ...noteItems]
 
       if (items.length > 0) {
+        // Luôn sắp xếp từ mới nhất đến cũ nhất theo thời gian createdAt
         items.sort((a, b) => moment(b.createdAt).valueOf() - moment(a.createdAt).valueOf())
         setRecentNotice(items[0])
+        const lastReadTime = await getDataStorage(getNoticeStorageKey())
+        let unread = 0
+        if (lastReadTime) {
+          unread = items.filter(n => moment(n.createdAt).isAfter(moment(lastReadTime))).length
+        } else {
+          unread = items.length
+        }
+        setUnreadNoticeCount(unread)
       } else {
         setRecentNotice(undefined)
+        setUnreadNoticeCount(0)
       }
-
-      // Check unread academy-level notifications against local last read time
-      const lastReadTime = await getDataStorage(getNoticeStorageKey())
-      let unreadAcademyNotis = 0
-      if (lastReadTime) {
-        unreadAcademyNotis = notiItems.filter(n => moment(n.createdAt).isAfter(moment(lastReadTime))).length
-      } else {
-        unreadAcademyNotis = notiItems.length
-      }
-
-      // Unread count from announcements API (database source of truth for comments and personal notes)
-      let totalUnread = 0
-      if (unreadRes.status === 'fulfilled' && typeof unreadRes.value.data === 'number') {
-        totalUnread = unreadRes.value.data + unreadAcademyNotis
-      } else {
-        if (lastReadTime) {
-          totalUnread = items.filter(n => moment(n.createdAt).isAfter(moment(lastReadTime))).length
-        } else {
-          totalUnread = items.length
-        }
-      }
-      setUnreadNoticeCount(totalUnread)
     } catch (_error) {
       setRecentNotice(undefined)
       setUnreadNoticeCount(0)

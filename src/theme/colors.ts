@@ -193,19 +193,6 @@ export const common = {
   white: '#FFFFFF',
 };
 
-export const anonymous = [
-  '#4F46E5', // 1: Indigo
-  '#059669', // 2: Emerald Green
-  '#D97706', // 3: Amber Orange
-  '#7C3AED', // 4: Violet Purple
-  '#DB2777', // 5: Pink Rose
-  '#0D9488', // 6: Teal
-  '#EA580C', // 7: Coral Red
-  '#0284C7', // 8: Sky Blue
-  '#9333EA', // 9: Vibrant Purple
-  '#16A34A', // 10: Bright Green
-];
-
 export const palette = {
   primary,
   secondary,
@@ -225,5 +212,4 @@ export const palette = {
   purple,
   dark_purple,
   dark_red,
-  anonymous,
 };

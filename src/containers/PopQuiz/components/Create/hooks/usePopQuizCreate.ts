@@ -92,7 +92,7 @@ const usePopQuizCreate = () => {
   const handleShareLink = async () => {
     try {
       const code = createdQuizCode;
-      const baseUrl = (STUDENT_URL || 'https://student.studypeak.io').replace(/\/$/, '');
+      const baseUrl = (STUDENT_URL).replace(/\/$/, '');
       const shareUrl = `${baseUrl}/pop-quiz/${code}`;
       await Share.share({
         message: shareUrl,
