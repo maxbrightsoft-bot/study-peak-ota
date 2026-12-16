@@ -2357,6 +2357,7 @@
   "full_name_too_long": "Full name must be at most 100 characters.",
   "school_name_too_long": "School name must be at most 200 characters.",
   "guest_attempt_closed": "You have already finished this exam.",
+  "guest_retake_after_live": "You've finished this exam. You can take it again after the live session ends.",
   "guest_code_closed": "This exam code has closed. Ask your teacher if you still need to join.",
   "notice": "Notice",
   "no_notice": "No notices available",

@@ -28,6 +28,8 @@ const buildAuthClientConfig = async (
       "x-platform": Platform.OS,
       "x-app-version": DeviceInfo.getVersion(),
       ...(bundleVersion ? { "x-bundle-version": bundleVersion } : {}),
+      // Like apiClient: lets a dev build through the store / OTA version check
+      ...(__DEV__ ? { "x-dev-mode": "true" } : {}),
       ...(language ? { [LanguageHeaders]: `${language}` } : {}),
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       ...(domain && !isLearningSpace ? { [AcademyHeaders]: domain } : {}),

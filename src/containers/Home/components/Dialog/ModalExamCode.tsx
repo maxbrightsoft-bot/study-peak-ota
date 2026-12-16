@@ -36,7 +36,11 @@ const ModalExamCode = ({ codeExam, loading, setCodeExam, onClose, open, handleGe
       onClose={onClose}
       title={t('enter_test_code')}
       submitText={t('next')}
-      onSubmit={() => handleGetInfoExam(codeExam)}
+      onSubmit={() => {
+        // A blank code has nothing to look up
+        const code = codeExam.trim()
+        if (code) handleGetInfoExam(code)
+      }}
     >
       {loading && <Loading isOverlay={false} />}
       <View style={styles.container}>

@@ -2373,6 +2373,7 @@
   "full_name_too_long": "Họ tên tối đa 100 ký tự.",
   "school_name_too_long": "Tên trường tối đa 200 ký tự.",
   "guest_attempt_closed": "Bạn đã hoàn thành bài kiểm tra này.",
+  "guest_retake_after_live": "Bạn đã làm xong bài này. Có thể làm lại sau khi phần thi trực tiếp kết thúc.",
   "guest_code_closed": "Mã bài kiểm tra đã đóng. Hãy hỏi giáo viên nếu bạn vẫn cần vào thi.",
   "notice": "Thông báo",
   "no_notice": "Không có thông báo nào",

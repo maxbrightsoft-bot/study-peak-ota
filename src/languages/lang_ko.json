@@ -2351,6 +2351,7 @@
   "full_name_too_long": "이름은 100자 이하로 입력해 주세요.",
   "school_name_too_long": "학교 이름은 200자 이하로 입력해 주세요.",
   "guest_attempt_closed": "이미 이 시험을 마쳤어요.",
+  "guest_retake_after_live": "이미 시험을 마쳤어요. 실시간 시험이 끝난 뒤 다시 응시할 수 있어요.",
   "guest_code_closed": "시험 코드가 마감되었어요. 참여해야 한다면 선생님께 문의해 주세요.",
   "notice": "공지사항",
   "no_notice": "등록된 공지사항이 없습니다",
