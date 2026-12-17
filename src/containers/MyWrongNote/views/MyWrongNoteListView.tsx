@@ -46,7 +46,7 @@ const MyWrongNoteListView = ({ list, onOpenExam }: Props) => {
     // Tick once a minute while any shown deadline is inside the due-soon window.
     const hasNearDeadline =
         isDeadlineNear(summary?.nextDeadline?.deadlineAt) ||
-        exams.some(e => isDeadlineNear(e.deadlineAt))
+        (exams ?? []).some(e => isDeadlineNear(e.deadlineAt))
     const nowMs = useNowTick(hasNearDeadline)
 
     const handleRefresh = useCallback(() => {

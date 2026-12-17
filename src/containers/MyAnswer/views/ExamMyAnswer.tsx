@@ -26,7 +26,10 @@ const MyAnswer: FC<Props> = ({ data, categories, effectSize, onCreateNote, onCre
 
   const newFormattedData = useMemo(() => {
     return formattedData.map((i) => {
-      const groupedData: Record<number, Question[]> = i.questions.reduce((acc: any, item) => {
+      const sortedQuestions = [...i.questions].sort(
+        (a, b) => (a.questionOrder ?? 0) - (b.questionOrder ?? 0)
+      )
+      const groupedData: Record<number, Question[]> = sortedQuestions.reduce((acc: any, item) => {
         if (!acc[item?.questionGroupIndex]) {
           acc[item?.questionGroupIndex] = []
         }
