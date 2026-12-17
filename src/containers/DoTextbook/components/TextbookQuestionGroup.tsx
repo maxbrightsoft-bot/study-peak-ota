@@ -1,4 +1,4 @@
-﻿import { FlatList, Text, TouchableOpacity, View, ScrollView } from 'react-native'
+import { FlatList, Text, TouchableOpacity, View, ScrollView } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { palette } from '@/theme'
 import { ExamStatus, QuestionAnswerType, SubjectType, ConfidenceLevel } from '@/utils/enums'
@@ -69,6 +69,8 @@ const QuestionRow = React.memo(({
         style={[
           styles.questionCol,
           {
+            flex: 0,
+            width: '25%',
             borderRightWidth: currentQuestionId === item.id ? 0 : 1,
             borderColor: palette.grey[200]
           }
@@ -83,7 +85,7 @@ const QuestionRow = React.memo(({
         </Text>
       </View>
 
-      <View style={{ flex: 3 }}>
+      <View style={{ width: '75%' }}>
         {(item.answerCount || 0) > 5 ? (
           <ScrollView
             horizontal
@@ -178,10 +180,10 @@ const TextbookQuestionGroup = ({
       </View>
       <View style={styles.container}>
         <View style={styles.header}>
-          <View style={{ borderRightWidth: 1, borderColor: palette.grey[300], flex: 1 }}>
+          <View style={{ borderRightWidth: 1, borderColor: palette.grey[300], width: '25%' }}>
             <Text style={styles.headerText}>{t('problem_number')}</Text>
           </View>
-          <View style={{ flex: 3, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+          <View style={{ width: '75%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
             <Text style={styles.headerText}>{t('answer_sheet')}</Text>
             {hasMoreThan5Answers && (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>

@@ -53,7 +53,9 @@ const SlideDrawerRoot: React.FC<SlideDrawerProps> = ({
 
   const backdropOpacity = useRef(new Animated.Value(0)).current
 
+  const [mounted, setMounted] = useState(visible)
   const [isScreenFocused, setIsScreenFocused] = useState(() => navigation?.isFocused() ?? true)
+  const effectiveVisible = visible && isScreenFocused
 
   useEffect(() => {
     if (!visible && !mounted) {
