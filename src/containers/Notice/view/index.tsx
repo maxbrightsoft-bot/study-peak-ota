@@ -1,4 +1,4 @@
-import { Text, TouchableOpacity, View, FlatList, ScrollView, ActivityIndicator } from 'react-native'
+import { Text, TouchableOpacity, View, FlatList, ScrollView } from 'react-native'
 import useNotice from '../hooks/useNotice'
 import SlideDrawerRoot from '@/components/ModalBase/SlideDrawerRoot'
 import { Ionicons } from '@expo/vector-icons'
@@ -8,11 +8,8 @@ import moment from 'moment'
 import NoticeDetailDialog from '../components/NoticeDetailDialog'
 import { DEFAULT_NOTICE_TAB, getVisibleNoticeTabs, noticeTab, PERSONAL_NOTICE_TAB } from '../configs/constants'
 import AnnouncementList from '@/containers/Announcements/views/AnnouncementList'
-import ExamResult from '@/containers/ExamResult/views'
-import { ExamStatusView } from '@/utils/enums'
 import { useState } from 'react'
 import { stripHtml } from '@/utils/helpers'
-import { markAsReadAnnouncementByIdApi } from '@/containers/Home/apiClients'
 
 type Props = {
   open: boolean
@@ -23,7 +20,6 @@ type Props = {
 
 const Notice = ({ open, onClose, initialTab = DEFAULT_NOTICE_TAB }: Props) => {
   const [isNew, setNew] = useState<any>({});
-  const [selectedExamComment, setSelectedExamComment] = useState<any>(null);
   const {
     t,
     selected,
@@ -32,50 +28,21 @@ const Notice = ({ open, onClose, initialTab = DEFAULT_NOTICE_TAB }: Props) => {
     selectedNotification,
     openNoticeDetailDialog,
     handleOpenDetailDialog,
-    handleCloseDetailDialog,
-    handleLoadMore,
-    loadingMore,
-    isLoading
+    handleCloseDetailDialog
   } = useNotice(setNew, open, initialTab)
 
-  const handleOpenExamCommentDialog = (item: any) => {
-    setSelectedExamComment(item);
-  };
-
-  const handleCloseExamCommentDialog = () => {
-    setSelectedExamComment(null);
-  };
-
-  const handleItemPress = (item: any) => {
-    if (item?.id && (item?.isExamComment || item?.isNote)) {
-      markAsReadAnnouncementByIdApi(item.id).catch(() => {})
-    }
-    if (item?.isExamComment || item?.examSessionId) {
-      handleOpenExamCommentDialog(item);
-      return;
-    }
-    handleOpenDetailDialog(item);
-  };
-
   const renderItem = ({ item }: any) => {
-    const isExamComment = !!item?.isExamComment || !!item?.examSessionId
-    const isNote = !!item?.isNote && !isExamComment
-    const titleText = isExamComment
-      ? (stripHtml(item?.content) || item?.name)
-      : isNote
+    const isNote = !!item?.isNote
+    const titleText = isNote
       ? (stripHtml(item?.content) || item?.name)
       : (stripHtml(item?.name) || stripHtml(item?.content))
-    const authorName = isExamComment
-      ? (item?.name || '')
-      : isNote
-      ? (item?.name || item?.teacherName)
-      : item?.teacherName
+    const authorName = isNote ? (item?.name || item?.teacherName) : item?.teacherName
 
     return (
-      <TouchableOpacity style={styles.item} onPress={() => handleItemPress(item)} activeOpacity={0.8}>
-        <View style={[styles.itemIconContainer, (isNote || isExamComment) && styles.noteIconContainer]}>
+      <TouchableOpacity style={styles.item} onPress={() => handleOpenDetailDialog(item)} activeOpacity={0.8}>
+        <View style={[styles.itemIconContainer, isNote && styles.noteIconContainer]}>
           <Ionicons
-            name={isExamComment ? "chatbubbles-outline" : isNote ? "chatbox-ellipses-outline" : "notifications-outline"}
+            name={isNote ? "chatbox-ellipses-outline" : "notifications-outline"}
             size={22}
             color={palette.main[500]}
           />
@@ -99,21 +66,12 @@ const Notice = ({ open, onClose, initialTab = DEFAULT_NOTICE_TAB }: Props) => {
     )
   }
 
-  const renderEmptyComponent = () => {
-    if (isLoading && (!notifications || notifications.length === 0)) {
-      return (
-        <View style={styles.emptyContainer}>
-          <ActivityIndicator size="large" color={palette.main[600]} />
-        </View>
-      )
-    }
-    return (
-      <View style={styles.emptyContainer}>
-        <Ionicons name="documents-outline" size={60} color={palette.grey[300]} />
-        <Text style={styles.emptyText}>{t('no_data')}</Text>
-      </View>
-    )
-  }
+  const renderEmptyComponent = () => (
+    <View style={styles.emptyContainer}>
+      <Ionicons name="documents-outline" size={60} color={palette.grey[300]} />
+      <Text style={styles.emptyText}>{t('no_data')}</Text>
+    </View>
+  )
 
   return (
     <SlideDrawerRoot visible={open} onClose={onClose}>
@@ -151,22 +109,10 @@ const Notice = ({ open, onClose, initialTab = DEFAULT_NOTICE_TAB }: Props) => {
         ) : (
           <FlatList
             data={notifications}
-            keyExtractor={(item, index) => {
-              const prefix = item?.isExamComment ? 'exam' : item?.isNote ? 'note' : 'noti'
-              return `${prefix}_${item?.id}_${item?.commentId ?? ''}_${index}`
-            }}
+            keyExtractor={(item, index) => `${item.id}_${index}`}
             renderItem={renderItem}
             contentContainerStyle={styles.listContainer}
             ListEmptyComponent={renderEmptyComponent}
-            onEndReached={handleLoadMore}
-            onEndReachedThreshold={0.5}
-            ListFooterComponent={
-              loadingMore ? (
-                <View style={styles.footerLoader}>
-                  <ActivityIndicator size="small" color={palette.main[600]} />
-                </View>
-              ) : null
-            }
           />
         )}
       </View>
@@ -175,15 +121,6 @@ const Notice = ({ open, onClose, initialTab = DEFAULT_NOTICE_TAB }: Props) => {
         onClose={handleCloseDetailDialog}
         notification={selectedNotification}
       />
-      {!!selectedExamComment && (
-        <ExamResult
-          examCode={selectedExamComment.examCode}
-          examSessionId={selectedExamComment.examSessionId}
-          studentExamSessionId={selectedExamComment.studentExamSessionId}
-          initialTab={ExamStatusView.Comments}
-          onClose={handleCloseExamCommentDialog}
-        />
-      )}
     </SlideDrawerRoot>
   )
 }
@@ -339,11 +276,5 @@ const styles = ScaledSheet.create({
     fontSize: '15@ms',
     fontWeight: '500',
     color: palette.grey[500]
-  },
-
-  footerLoader: {
-    paddingVertical: '16@ms',
-    alignItems: 'center',
-    justifyContent: 'center'
   }
 })

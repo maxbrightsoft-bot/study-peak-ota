@@ -112,6 +112,7 @@ export const ExamComments = ({
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.listContent}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
         {(onClose || isDrawer) && (
           <View style={styles.drawerHeader}>

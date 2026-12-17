@@ -5,14 +5,7 @@ export type Notification = {
   type?: number;
   createdAt: string;
   notificationTypes: any;
-  isNote?: boolean;
-  isExamComment?: boolean;
-  examSessionId?: number;
-  examCode?: string;
-  commentId?: number;
-  parentCommentId?: number | null;
-  teacherName?: string;
-  studentExamSessionId?: number;
+  isNote?: boolean
 };
 
 export enum StudentNoteEvent {
@@ -46,4 +39,4 @@ export type NoteComment = {
   isEdited?: boolean
   createdAt: string
   updatedAt?: string
-}
+}
