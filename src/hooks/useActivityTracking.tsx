@@ -224,12 +224,13 @@ export const useActivityTracking = (props?: Props) => {
       resourceType: context?.resourceType,
       resourceId: context?.resourceId,
       triggeredAt: context?.triggeredAt,
-      metaData: JSON.stringify({
-        ...context.metaData, 
+      // track() already JSON.stringify's metaData; passing a string here would be spread char-by-char
+      metaData: {
+        ...context?.metaData,
         message: error?.message || String(error),
         buildNumber,
         bundleVersion
-      }),
+      },
 
     });
   }, [track]);

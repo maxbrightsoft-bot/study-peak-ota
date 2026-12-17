@@ -81,6 +81,15 @@ export const convertHHMMSStoSeconds = (time?: string) => {
     return +times[0] * 60 * 60 + +times[1] * 60 + +times[2]
 }
 
+export const timeSpanToMinutes = (time?: string | number | null): number => {
+    if (time === undefined || time === null || time === '') return 0
+    if (typeof time === 'number') return Number.isFinite(time) ? Math.floor(time) : 0
+    const trimmed = String(time).trim()
+    if (/^\d+(\.\d+)?$/.test(trimmed)) return Math.floor(Number(trimmed))
+    const mins = moment.duration(trimmed).asMinutes()
+    return Number.isFinite(mins) ? Math.floor(mins) : 0
+}
+
 export const getRemainTimeFromMinutes = (startTime: string, duration: number, runningTime: number, nowTime: number, lastResumeTime?: string) => {
     const time = (!lastResumeTime || lastResumeTime === DATE_TIME_MIN_VALUE) ? startTime : lastResumeTime
     const timePass = diffFromNow(time, nowTime)
@@ -99,4 +108,4 @@ export const getCountTime = (
   if (isNaN(start)) return null
 
   return duration + (nowTime - start)
-}
+}

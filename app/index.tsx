@@ -34,7 +34,7 @@ const OTA_MAX_RETRY = 3
 const OTA_RETRY_DELAY = 3000
 const OTA_MIN_CHECK_INTERVAL = 60 * 1000
 const OTA_FETCH_TIMEOUT = 30000
-const OTA_DOWNLOAD_TIMEOUT = 60000
+const OTA_DOWNLOAD_TIMEOUT = 180000
 const PERSIST_FLUSH_DELAY = 300
 const OTA_RESET_APP_TIMEOUT = 5000
 
@@ -107,7 +107,9 @@ async function checkOtaUpdate(
   trackError: (error: any, context?: any) => void,
   retryCount = 0,
   effectiveBundleVersion: string = CURRENT_BUNDLE_VERSION,
-  onFailCompletely?: () => void
+  onFailCompletely?: () => void,
+  // silent: download & stage in background only (no overlay, no restart). New bundle loads on next cold start.
+  silent = false
 ) {
   otaAttemptCounter += 1
   const myAttemptId = otaAttemptCounter
@@ -156,7 +158,6 @@ async function checkOtaUpdate(
 
     if (!isNewerVersion(data.version, currentBundleVersion)) {
       console.log('[OTA] Up to date')
-      if (onFailCompletely) onFailCompletely();
       return
     }
 
@@ -171,105 +172,112 @@ async function checkOtaUpdate(
       return
     }
 
-    setIsUpdating(true)
+    if (!silent) setIsUpdating(true)
     setIsUpdatingOta(true)
 
     const versionCode = data.versionCode ?? 1
 
-    const downloadTimeout = setTimeout(() => {
-      if (isStaleAttempt()) return
+    const applyInstalledAndRestart = async () => {
+      if (silent) {
+        console.log('[OTA] Bundle staged silently, will apply on next cold start')
+        setIsUpdatingOta(false)
+        return
+      }
 
-      console.log('[OTA] Download timed out')
+      console.log('[OTA] Success, flushing state before restart')
+      setBundleVersion(data.version)
       setIsUpdatingOta(false)
 
-      trackError(new Error('OTA download timed out'), {
-        resourceType: ActivityResource.User,
-        metaData: {
-          stage: 'download_timeout',
-          serverVersion,
-          currentVersion: currentBundleVersion,
-          url: downloadUrl,
-          retryCount
-        }
-      })
-
-      if (retryCount < OTA_MAX_RETRY) {
-        setTimeout(() => {
-          if (isStaleAttempt()) return
-          checkOtaUpdate(currentBundleVersion, setIsUpdating, setBundleVersion, setIsUpdatingOta, trackError, retryCount + 1, effectiveBundleVersion, onFailCompletely)
-        }, OTA_RETRY_DELAY)
-      } else {
-        setIsUpdating(false)
-        if (onFailCompletely) onFailCompletely();
+      try {
+        await (useAppStore.persist as any)?.flush?.()
+      } catch (flushErr) {
+        console.error('[OTA] Failed to flush Zustand store:', flushErr)
       }
-    }, OTA_DOWNLOAD_TIMEOUT)
 
-    hotUpdate.downloadBundleUri(ReactNativeBlobUtil, downloadUrl, versionCode, {
-      updateSuccess: async () => {
-        clearTimeout(downloadTimeout)
+      await delay(PERSIST_FLUSH_DELAY)
 
-        if (isStaleAttempt()) {
-          console.log('[OTA] Ignoring stale updateSuccess from attempt', myAttemptId)
+      console.log('[OTA] Restarting silently')
+
+      // If restart succeeds the JS context is torn down and this timer never fires.
+      // If we're still alive after the timeout, release the overlay so the user isn't stuck.
+      const resetTimeout = setTimeout(() => {
+        console.warn('[OTA] resetApp did not complete in time, falling back to old bundle')
+        trackError(new Error('OTA resetApp timeout'), {
+          resourceType: ActivityResource.User,
+          metaData: { stage: 'reset_app_timeout', bundleVersion: data.version }
+        })
+        setIsUpdating(false)
+      }, OTA_RESET_APP_TIMEOUT)
+
+      try {
+        await hotUpdate.resetApp()
+      } catch (resetError: any) {
+        clearTimeout(resetTimeout)
+        console.error('[OTA] resetApp failed:', resetError)
+        trackError(resetError, {
+          resourceType: ActivityResource.User,
+          metaData: { stage: 'reset_app_error', bundleVersion: data.version }
+        })
+        setIsUpdating(false)
+      }
+    }
+
+    // If this versionCode was already downloaded & staged natively (e.g. from a prior attempt before restart),
+    // skip re-downloading (which react-native-ota-hot-update rejects with version <= currentVersion) and restart directly.
+    try {
+      const rawNativeVersion = await hotUpdate.getCurrentVersion()
+      const nativeVersionCode = Number(rawNativeVersion)
+      if (Number.isFinite(nativeVersionCode) && nativeVersionCode >= versionCode) {
+        console.log('[OTA] Native bundle already staged at versionCode:', nativeVersionCode, '>=', versionCode, '- restarting')
+        await applyInstalledAndRestart()
+        return
+      }
+    } catch (verErr) {
+      console.warn('[OTA] Failed to read native current version:', verErr)
+    }
+
+    await new Promise<void>((resolve) => {
+      let settled = false
+      let handled = false
+      const settle = () => {
+        if (!settled) {
+          settled = true
+          resolve()
+        }
+      }
+
+      const scheduleRetryOrFail = () => {
+        if (retryCount < OTA_MAX_RETRY) {
+          setTimeout(async () => {
+            if (isStaleAttempt()) {
+              settle()
+              return
+            }
+            await checkOtaUpdate(currentBundleVersion, setIsUpdating, setBundleVersion, setIsUpdatingOta, trackError, retryCount + 1, effectiveBundleVersion, onFailCompletely, silent)
+            settle()
+          }, OTA_RETRY_DELAY)
+        } else {
+          console.log('[OTA] Max retry reached, giving up this session')
+          setIsUpdating(false)
+          if (onFailCompletely) onFailCompletely()
+          settle()
+        }
+      }
+
+      const downloadTimeout = setTimeout(() => {
+        if (handled || settled || isStaleAttempt()) {
+          settle()
           return
         }
+        handled = true
 
-        console.log('[OTA] Success, flushing state before restart')
-        setBundleVersion(data.version)
+        console.log('[OTA] Download timed out')
         setIsUpdatingOta(false)
 
-        try {
-          await useAppStore.persist.flush()
-          console.log('[OTA] Zustand store flushed successfully')
-        } catch (flushErr) {
-          console.error('[OTA] Failed to flush Zustand store:', flushErr)
-        }
-
-        // Always await a substantial safety delay so the native AsyncStorage thread 
-        // can successfully write to disk before the JS environment restarts.
-        console.log('[OTA] Awaiting safety delay for native IO to finish...')
-        await delay(1500)
-
-        if (isStaleAttempt()) return
-
-        console.log('[OTA] Restarting silently')
-
-        const resetTimeout = setTimeout(() => {
-          console.warn('[OTA] resetApp did not complete in time, falling back to old bundle')
-          trackError(new Error('OTA resetApp timeout'), {
-            resourceType: ActivityResource.User,
-            metaData: { stage: 'reset_app_timeout', bundleVersion: data.version }
-          })
-          setIsUpdating(false)
-        }, OTA_RESET_APP_TIMEOUT)
-
-        try {
-          hotUpdate.resetApp()
-          clearTimeout(resetTimeout)
-        } catch (resetError: any) {
-          clearTimeout(resetTimeout)
-          console.error('[OTA] resetApp threw synchronously:', resetError)
-          trackError(resetError, {
-            resourceType: ActivityResource.User,
-            metaData: { stage: 'reset_app_error', bundleVersion: data.version }
-          })
-          setIsUpdating(false)
-        }
-      },
-      updateFail: (msg) => {
-        clearTimeout(downloadTimeout)
-
-        if (isStaleAttempt()) {
-          console.log('[OTA] Ignoring stale updateFail from attempt', myAttemptId)
-          return
-        }
-
-        console.log('[OTA] Failed:', msg, '| retry:', retryCount)
-        setIsUpdatingOta(false)
-
-        trackError(new Error(String(msg)), {
+        trackError(new Error('OTA download timed out'), {
           resourceType: ActivityResource.User,
           metaData: {
-            stage: 'download',
+            stage: 'download_timeout',
             serverVersion,
             currentVersion: currentBundleVersion,
             url: downloadUrl,
@@ -277,19 +285,44 @@ async function checkOtaUpdate(
           }
         })
 
-        if (retryCount < OTA_MAX_RETRY) {
-          setTimeout(() => {
-            if (isStaleAttempt()) return
-            checkOtaUpdate(currentBundleVersion, setIsUpdating, setBundleVersion, setIsUpdatingOta, trackError, retryCount + 1, effectiveBundleVersion, onFailCompletely)
-          }, OTA_RETRY_DELAY)
-        } else {
-          console.log('[OTA] Max retry reached, giving up this session')
-          setIsUpdating(false)
-          if (onFailCompletely) onFailCompletely();
-        }
-      },
-      restartAfterInstall: false,
-      maxBundleVersions: 3
+        scheduleRetryOrFail()
+      }, OTA_DOWNLOAD_TIMEOUT)
+
+      hotUpdate.downloadBundleUri(ReactNativeBlobUtil, downloadUrl!, versionCode, {
+        updateSuccess: async () => {
+          clearTimeout(downloadTimeout)
+          if (handled || settled) return
+          handled = true
+          await applyInstalledAndRestart()
+          settle()
+        },
+        updateFail: async (msg) => {
+          clearTimeout(downloadTimeout)
+          if (handled || settled || isStaleAttempt()) {
+            settle()
+            return
+          }
+          handled = true
+
+          console.log('[OTA] Failed:', msg, '| retry:', retryCount)
+          setIsUpdatingOta(false)
+
+          trackError(new Error(String(msg)), {
+            resourceType: ActivityResource.User,
+            metaData: {
+              stage: 'download',
+              serverVersion,
+              currentVersion: currentBundleVersion,
+              url: downloadUrl,
+              retryCount
+            }
+          })
+
+          scheduleRetryOrFail()
+        },
+        restartAfterInstall: false,
+        maxBundleVersions: 3
+      })
     })
   } catch (e: any) {
     if (isStaleAttempt()) return
@@ -307,10 +340,9 @@ async function checkOtaUpdate(
     })
 
     if (retryCount < OTA_MAX_RETRY) {
-      setTimeout(() => {
-        if (isStaleAttempt()) return
-        checkOtaUpdate(currentBundleVersion, setIsUpdating, setBundleVersion, setIsUpdatingOta, trackError, retryCount + 1, effectiveBundleVersion, onFailCompletely)
-      }, OTA_RETRY_DELAY)
+      await delay(OTA_RETRY_DELAY)
+      if (isStaleAttempt()) return
+      await checkOtaUpdate(currentBundleVersion, setIsUpdating, setBundleVersion, setIsUpdatingOta, trackError, retryCount + 1, effectiveBundleVersion, onFailCompletely, silent)
     } else {
       setIsUpdating(false)
       if (onFailCompletely) onFailCompletely();
@@ -439,6 +471,7 @@ export default function App() {
 
   const lastCheckRef = useRef(0)
   const isCheckingRef = useRef(false)
+  const pendingForceRef = useRef(false)
 
   useEffect(() => {
     if (isNewerVersion(CURRENT_BUNDLE_VERSION, bundleVersion)) {
@@ -446,8 +479,11 @@ export default function App() {
     }
   }, [bundleVersion, setBundleVersion])
 
-  const runOtaCheck = useCallback(async (force = false) => {
+  const runOtaCheck = useCallback(async (force = false, silent = false) => {
     if (__DEV__) return
+    if (force) {
+      pendingForceRef.current = true
+    }
     if (isCheckingRef.current) return
 
     const now = Date.now()
@@ -463,7 +499,7 @@ export default function App() {
       : CURRENT_BUNDLE_VERSION
 
     const handleFailCompletely = () => {
-      if (force) {
+      if (pendingForceRef.current) {
         setForceWebVersion(true)
       }
     }
@@ -477,10 +513,12 @@ export default function App() {
         trackError, 
         0, 
         CURRENT_BUNDLE_VERSION, 
-        handleFailCompletely
+        handleFailCompletely,
+        silent && !force
       )
     } finally {
       isCheckingRef.current = false
+      pendingForceRef.current = false
     }
   }, [setBundleVersion, setIsUpdatingOta, trackError])
 
@@ -497,7 +535,8 @@ export default function App() {
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        runOtaCheck()
+        // Foreground checks must never interrupt the user (e.g. mid-exam): stage silently only.
+        runOtaCheck(false, true)
       }
     })
     return () => sub.remove()
@@ -508,7 +547,14 @@ export default function App() {
   }
 
   if (forceWebVersion) {
-    return <ForceWebScreen />
+    return (
+      <ForceWebScreen
+        onRetry={() => {
+          setForceWebVersion(false)
+          runOtaCheck(true)
+        }}
+      />
+    )
   }
 
 

@@ -11,32 +11,14 @@ if [ -z "$VERSION" ]; then
 fi
 
 if [ -n "$PLATFORM" ] && [ "$PLATFORM" != "android" ] && [ "$PLATFORM" != "ios" ]; then
-  echo "??Platform must be 'android' or 'ios' (hoặc đ�?trống đ�?chạy c�?hai)"
+  echo "??Platform must be 'android' or 'ios' (ho梳톍 휃沼?tr沼몁g 휃沼?ch梳죣 c梳?hai)"
   exit 1
 fi
 
 set -a
 source "$SCRIPT_DIR/.env"
 set +a
-if [ -n "${GITHUB_TOKEN:-}" ]; then
-  export GH_TOKEN="$GITHUB_TOKEN"
-fi
-
-GH_CMD="gh"
-if ! command -v gh >/dev/null 2>&1; then
-  if command -v gh.exe >/dev/null 2>&1; then
-    GH_CMD="gh.exe"
-  fi
-fi
-
-NODE_CMD="node"
-if ! command -v node >/dev/null 2>&1; then
-  if command -v node.exe >/dev/null 2>&1; then
-    NODE_CMD="node.exe"
-  fi
-fi
-
-
+export GH_TOKEN="$GITHUB_TOKEN"
 
 CURRENT_IN_CODE=${EXPO_PUBLIC_CURRENT_BUNDLE_VERSION:-}
 
@@ -52,15 +34,14 @@ echo "=== Cleaning ==="
 rm -rf ota
 mkdir -p ota
 
-ENTRY_FILE="node_modules/expo-router/entry.js"
+ENTRY_FILE="index.js"
 
 # --- Building ---
 if [ -z "$PLATFORM" ] || [ "$PLATFORM" == "android" ]; then
   echo "=== Building Android bundle ==="
   mkdir -p ota/android_bundle/bundle
   npx expo export:embed \
-    --platform android --dev false \
-    --reset-cache \
+    --platform android --dev false --reset-cache \
     --entry-file $ENTRY_FILE \
     --bundle-output ota/android_bundle/bundle/index.android.bundle \
     --assets-dest ota/android_bundle/bundle || {
@@ -70,13 +51,28 @@ if [ -z "$PLATFORM" ] || [ "$PLATFORM" == "android" ]; then
 
   # Compile to Hermes bytecode (required because Android uses Hermes engine)
   echo "=== Compiling Android bundle to Hermes bytecode ==="
-  HERMESC_PATH="node_modules/react-native/sdks/hermesc/osx-bin/hermesc"
-  if [ ! -f "$HERMESC_PATH" ]; then
+  OS_TYPE=$(uname -s | tr '[:upper:]' '[:lower:]')
+  if [[ "$OS_TYPE" == *"darwin"* ]]; then
+    HERMESC_PATH="node_modules/react-native/sdks/hermesc/osx-bin/hermesc"
+  elif [[ "$OS_TYPE" == *"linux"* ]]; then
     HERMESC_PATH="node_modules/react-native/sdks/hermesc/linux64-bin/hermesc"
-  fi
-  if [ ! -f "$HERMESC_PATH" ]; then
+    # Ensure it's executable in WSL/Linux
+    [ -f "$HERMESC_PATH" ] && chmod +x "$HERMESC_PATH"
+  else
     HERMESC_PATH="node_modules/react-native/sdks/hermesc/win64-bin/hermesc.exe"
   fi
+
+  if [ ! -f "$HERMESC_PATH" ]; then
+    if [ -f "node_modules/react-native/sdks/hermesc/linux64-bin/hermesc" ]; then
+      HERMESC_PATH="node_modules/react-native/sdks/hermesc/linux64-bin/hermesc"
+      chmod +x "$HERMESC_PATH"
+    elif [ -f "node_modules/react-native/sdks/hermesc/win64-bin/hermesc.exe" ]; then
+      HERMESC_PATH="node_modules/react-native/sdks/hermesc/win64-bin/hermesc.exe"
+    elif [ -f "node_modules/react-native/sdks/hermesc/osx-bin/hermesc" ]; then
+      HERMESC_PATH="node_modules/react-native/sdks/hermesc/osx-bin/hermesc"
+    fi
+  fi
+
   if [ -f "$HERMESC_PATH" ]; then
     mv ota/android_bundle/bundle/index.android.bundle ota/android_bundle/bundle/index.android.bundle.js
     "$HERMESC_PATH" \
@@ -84,12 +80,12 @@ if [ -z "$PLATFORM" ] || [ "$PLATFORM" == "android" ]; then
       -out ota/android_bundle/bundle/index.android.bundle \
       ota/android_bundle/bundle/index.android.bundle.js && \
     rm ota/android_bundle/bundle/index.android.bundle.js || {
-      echo "?�️  Hermes compile failed, using plain JS bundle"
+      echo "?좑툘  Hermes compile failed, using plain JS bundle"
       mv ota/android_bundle/bundle/index.android.bundle.js ota/android_bundle/bundle/index.android.bundle
     }
     echo "??Hermes bytecode compiled"
   else
-    echo "?�️  hermesc not found, using plain JS bundle (may not work with Hermes)"
+    echo "?좑툘  hermesc not found, using plain JS bundle (may not work with Hermes)"
   fi
 fi
 
@@ -97,8 +93,7 @@ if [ -z "$PLATFORM" ] || [ "$PLATFORM" == "ios" ]; then
   echo "=== Building iOS bundle ==="
   mkdir -p ota/ios_bundle/bundle
   npx expo export:embed \
-    --platform ios --dev false \
-    --reset-cache \
+    --platform ios --dev false --reset-cache \
     --entry-file $ENTRY_FILE \
     --bundle-output ota/ios_bundle/bundle/main.jsbundle \
     --assets-dest ota/ios_bundle/bundle || {
@@ -201,15 +196,15 @@ if [ -z "$PLATFORM" ] || [ "$PLATFORM" == "ios" ]; then
   FILES_TO_UPLOAD="$FILES_TO_UPLOAD ota/ios.zip"
 fi
 
-if $GH_CMD release create ota-v$TAG_VERSION \
+if gh.exe release create ota-v$TAG_VERSION \
   $FILES_TO_UPLOAD \
   --repo $GITHUB_REPO \
   --title "OTA v$VERSION" \
   --notes "Hotfix v$VERSION ($([[ -z "$PLATFORM" ]] && echo "All" || echo "$PLATFORM"))"; then
   echo "Release created successfully."
 else
-  echo "?�️ Release already exists, uploading files to existing release..."
-  $GH_CMD release upload ota-v$TAG_VERSION $FILES_TO_UPLOAD --repo $GITHUB_REPO --clobber
+  echo "?좑툘 Release already exists, uploading files to existing release..."
+  gh.exe release upload ota-v$TAG_VERSION $FILES_TO_UPLOAD --repo $GITHUB_REPO --clobber
 fi
 
 # --- Update update.json ---
@@ -222,39 +217,30 @@ SHA_RESPONSE=$(curl -s \
   -H "Authorization: token $GITHUB_TOKEN" \
   "https://api.github.com/repos/$GITHUB_REPO/contents/update.json")
 
-SHA=$(echo $SHA_RESPONSE | $NODE_CMD -pe "try { JSON.parse(require('fs').readFileSync(0)).sha } catch(e) { '' }" 2>/dev/null || echo "")
+SHA=$(echo $SHA_RESPONSE | node.exe -pe "try { JSON.parse(require('fs').readFileSync(0)).sha } catch(e) { '' }" 2>/dev/null || echo "")
 
 # Fetch current JSON to keep URLs if platform skipped
-CURRENT_DATA_BASE64=$(echo $SHA_RESPONSE | $NODE_CMD -pe "try { JSON.parse(require('fs').readFileSync(0)).content } catch(e) { '' }")
+CURRENT_DATA_BASE64=$(echo $SHA_RESPONSE | node.exe -pe "try { JSON.parse(require('fs').readFileSync(0)).content } catch(e) { '' }")
 if [ -n "$CURRENT_DATA_BASE64" ]; then
-  CURRENT_JSON=$(echo "$CURRENT_DATA_BASE64" | tr -d '\r\n ' | base64 -d 2>/dev/null || echo "{}")
+  CURRENT_JSON=$(echo "$CURRENT_DATA_BASE64" | base64 -d)
 else
   CURRENT_JSON="{}"
 fi
 
-PREV_ANDROID_URL=$(echo "$CURRENT_JSON" | $NODE_CMD -pe "try { JSON.parse(require('fs').readFileSync(0)).downloadAndroidUrl } catch(e) { '' }")
-PREV_IOS_URL=$(echo "$CURRENT_JSON" | $NODE_CMD -pe "try { JSON.parse(require('fs').readFileSync(0)).downloadIosUrl } catch(e) { '' }")
+PREV_ANDROID_URL=$(echo "$CURRENT_JSON" | node.exe -pe "try { JSON.parse(require('fs').readFileSync(0)).downloadAndroidUrl } catch(e) { '' }")
+PREV_IOS_URL=$(echo "$CURRENT_JSON" | node.exe -pe "try { JSON.parse(require('fs').readFileSync(0)).downloadIosUrl } catch(e) { '' }")
 
 NEW_ANDROID_URL="https://github.com/$GITHUB_REPO/releases/download/ota-v$TAG_VERSION/android.zip"
 NEW_IOS_URL="https://github.com/$GITHUB_REPO/releases/download/ota-v$TAG_VERSION/ios.zip"
 
 if [ "$PLATFORM" == "ios" ]; then
-  if [ "${KEEP_PREV_URL:-true}" == "true" ]; then
-    NEW_ANDROID_URL=$PREV_ANDROID_URL
-  else
-    NEW_ANDROID_URL=""
-  fi
+  NEW_ANDROID_URL=$PREV_ANDROID_URL
 fi
 if [ "$PLATFORM" == "android" ]; then
-  if [ "${KEEP_PREV_URL:-true}" == "true" ]; then
-    NEW_IOS_URL=$PREV_IOS_URL
-  else
-    NEW_IOS_URL=""
-  fi
+  NEW_IOS_URL=$PREV_IOS_URL
 fi
 
 BUILD_TIME=$(date +%s)
-
 JSON_CONTENT="{
   \"version\": \"$VERSION\",
   \"versionCode\": $VERSION_CODE,
@@ -264,9 +250,9 @@ JSON_CONTENT="{
 }"
 
 if [[ "$OSTYPE" == "linux-gnu"* ]]; then
-  CONTENT=$(echo "$JSON_CONTENT" | base64 -w 0 | tr -d '\r\n')
+  CONTENT=$(echo "$JSON_CONTENT" | base64 -w 0)
 else
-  CONTENT=$(echo "$JSON_CONTENT" | base64 | tr -d '\r\n')
+  CONTENT=$(echo "$JSON_CONTENT" | base64 | tr -d '\n')
 fi
 
 if [ -z "$SHA" ] || [ "$SHA" = "undefined" ] || [ "$SHA" = "null" ]; then
@@ -275,7 +261,7 @@ else
   SHA_FIELD=", \"sha\": \"$SHA\""
 fi
 
-UPDATE_RESPONSE=$(curl -s -X PUT \
+if ! curl -sS -f -o /dev/null -X PUT \
   -H "Authorization: token $GITHUB_TOKEN" \
   -H "Content-Type: application/json" \
   "https://api.github.com/repos/$GITHUB_REPO/contents/update.json" \
@@ -283,8 +269,10 @@ UPDATE_RESPONSE=$(curl -s -X PUT \
     \"message\": \"OTA v$VERSION\",
     \"content\": \"$CONTENT\"
     $SHA_FIELD
-  }")
-echo "$UPDATE_RESPONSE" | $NODE_CMD -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); if (!d.commit) { console.error('Failed to update update.json:', d); process.exit(1); }"
+  }"; then
+  echo "ERROR: Failed to update update.json - OTA NOT published (zip is uploaded but clients will not see it)"
+  exit 1
+fi
 
 echo ""
 echo "=== ??OTA v$VERSION ($( [[ -z "$PLATFORM" ]] && echo "Both" || echo "$PLATFORM" )) deployed successfully ==="

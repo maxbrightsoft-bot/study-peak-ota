@@ -85,7 +85,7 @@ const QuestionRow = React.memo(({
         </Text>
       </View>
 
-      <View style={{ width: '75%' }}>
+      <View style={{ flex: 1 }}>
         {(item.answerCount || 0) > 5 ? (
           <ScrollView
             horizontal
@@ -183,7 +183,7 @@ const TextbookQuestionGroup = ({
           <View style={{ borderRightWidth: 1, borderColor: palette.grey[300], width: '25%' }}>
             <Text style={styles.headerText}>{t('problem_number')}</Text>
           </View>
-          <View style={{ width: '75%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
             <Text style={styles.headerText}>{t('answer_sheet')}</Text>
             {hasMoreThan5Answers && (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>

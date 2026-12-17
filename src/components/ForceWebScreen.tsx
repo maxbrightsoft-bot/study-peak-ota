@@ -3,8 +3,6 @@ import {
   View,
   Text,
   TouchableOpacity,
-  Linking,
-  Platform,
   Animated,
   StatusBar,
 } from "react-native";
@@ -12,11 +10,12 @@ import { ScaledSheet } from "react-native-size-matters";
 import { LinearGradient } from "expo-linear-gradient";
 import { Feather } from "@expo/vector-icons";
 import i18n from "@/languages/i18n";
-import DeviceInfo from "react-native-device-info";
 
-import { STUDENT_URL } from "@/utils/constants";
+interface ForceWebScreenProps {
+  onRetry?: () => void;
+}
 
-const ForceWebScreen: React.FC = () => {
+const ForceWebScreen: React.FC<ForceWebScreenProps> = ({ onRetry }) => {
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const opacityAnim = useRef(new Animated.Value(0.6)).current;
 
@@ -51,17 +50,9 @@ const ForceWebScreen: React.FC = () => {
     ).start();
   }, [scaleAnim, opacityAnim]);
 
-  const handleOpenWeb = () => {
-    if (STUDENT_URL) {
-      Linking.openURL(STUDENT_URL).catch((err) => {
-        console.log("Could not open web link:", err);
-      });
-    }
-  };
-
   const title = i18n.t("force_web_title");
   const subtitle = i18n.t("force_web_subtitle");
-  const buttonText = i18n.t("force_web_button");
+  const buttonText = i18n.t("try_again");
 
   return (
     <LinearGradient
@@ -90,21 +81,23 @@ const ForceWebScreen: React.FC = () => {
 
           <Text style={styles.description}>{subtitle}</Text>
 
-          <TouchableOpacity 
-            style={styles.webButton} 
-            activeOpacity={0.8}
-            onPress={handleOpenWeb}
-          >
-            <LinearGradient
-              colors={["#FFD38C", "#FFC570"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.buttonGradient}
+          {onRetry && (
+            <TouchableOpacity 
+              style={styles.webButton} 
+              activeOpacity={0.8}
+              onPress={onRetry}
             >
-              <Text style={styles.buttonText}>{buttonText}</Text>
-              <Feather name="external-link" size={18} color="#2A1154" style={styles.buttonIcon} />
-            </LinearGradient>
-          </TouchableOpacity>
+              <LinearGradient
+                colors={["#FFD38C", "#FFC570"]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.buttonGradient}
+              >
+                <Text style={styles.buttonText}>{buttonText}</Text>
+                <Feather name="refresh-cw" size={18} color="#2A1154" style={styles.buttonIcon} />
+              </LinearGradient>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
     </LinearGradient>
