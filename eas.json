@@ -38,12 +38,13 @@
         "EXPO_PUBLIC_STORE_VERSION_IOS": "1.0.13",
         "EXPO_PUBLIC_CURRENT_BUNDLE_VERSION": "999",
         "EXPO_PUBLIC_FEATURE_MYWRONGNOTE": "true",
-        "EXPO_PUBLIC_FEATURE_STUDYTIMER": "true"
+        "EXPO_PUBLIC_FEATURE_STUDYTIMER": "true",
+        "EXPO_PUBLIC_GUEST_DEFAULT_ACADEMY_ID": "22"
       }
     },
     "production": {
       "distribution": "store",
-      "android": {
+      "android": {  
         "buildType": "app-bundle"
       },
       "ios": {
