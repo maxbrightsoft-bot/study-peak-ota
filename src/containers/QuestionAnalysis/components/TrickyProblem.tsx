@@ -308,7 +308,7 @@ const TrickyProblem: FC<Props> = ({ data, isPrint, categories, questionGroups })
     [data, questionGroups, categories, t]
   )
 
-  const { correctCounts, wrongCounts, maxCorrect, maxWrong, cQuestions, wQuestions } = useMemo(() => {
+  const { correctCounts, wrongCounts, maxCorrect, maxWrong, cQuestions, wQuestions, summaryMetrics } = useMemo(() => {
     const questions: Question[] = data || []
     const correct = questions.filter((q) => q.isCorrect)
     const wrong = questions.filter((q) => !q.isCorrect)
@@ -341,13 +341,33 @@ const TrickyProblem: FC<Props> = ({ data, isPrint, categories, questionGroups })
     const maxC = Math.max(cCounts[ConfidenceLevel.Sure], cCounts[ConfidenceLevel.Unsure], cCounts[ConfidenceLevel.Random])
     const maxW = Math.max(wCounts[ConfidenceLevel.Sure], wCounts[ConfidenceLevel.Unsure], wCounts[ConfidenceLevel.Random])
 
+    const nonRandomCount =
+      cCounts[ConfidenceLevel.Sure] +
+      wCounts[ConfidenceLevel.Sure] +
+      cCounts[ConfidenceLevel.Unsure] +
+      wCounts[ConfidenceLevel.Unsure]
+    const sureTotal = cCounts[ConfidenceLevel.Sure] + wCounts[ConfidenceLevel.Sure]
+    const randomTotal = cCounts[ConfidenceLevel.Random] + wCounts[ConfidenceLevel.Random]
+    const totalQuestions = questions.length
+
+    const confidenceChoosingRate = nonRandomCount > 0 ? (sureTotal / nonRandomCount) * 100 : 0
+    const dontKnowRate = totalQuestions > 0 ? (randomTotal / totalQuestions) * 100 : 0
+    const confidenceScore = sureTotal > 0 ? (cCounts[ConfidenceLevel.Sure] / sureTotal) * 100 : 0
+    const totalConfidenceScore = (confidenceScore + confidenceChoosingRate) / 2
+
     return {
       correctCounts: cCounts,
       wrongCounts: wCounts,
       maxCorrect: maxC,
       maxWrong: maxW,
       cQuestions: cQ,
-      wQuestions: wQ
+      wQuestions: wQ,
+      summaryMetrics: {
+        confidenceChoosingRate,
+        dontKnowRate,
+        confidenceScore,
+        totalConfidenceScore
+      }
     }
   }, [data])
 
@@ -565,6 +585,49 @@ const TrickyProblem: FC<Props> = ({ data, isPrint, categories, questionGroups })
           {renderCell('wrong', ConfidenceLevel.Unsure)}
           {renderCell('wrong', ConfidenceLevel.Random)}
         </View>
+
+        <View style={styles.summaryTable}>
+          {[
+            {
+              label: t('confidence_choosing_rate'),
+              value: `${summaryMetrics.confidenceChoosingRate.toFixed(1)}%`,
+              desc: t('confidence_choosing_rate_desc')
+            },
+            {
+              label: t('dont_know_rate'),
+              value: `${summaryMetrics.dontKnowRate.toFixed(1)}%`,
+              desc: t('dont_know_rate_desc')
+            },
+            {
+              label: t('confidence_score'),
+              value: `${summaryMetrics.confidenceScore.toFixed(1)}%`,
+              desc: t('confidence_score_desc')
+            },
+            {
+              label: t('confidence_rate'),
+              value: `${summaryMetrics.totalConfidenceScore.toFixed(1)}${t('confidence_score_unit')}`,
+              desc: t('total_confidence_score_desc')
+            }
+          ].map((row, idx, arr) => (
+            <View
+              key={row.label}
+              style={[
+                styles.summaryRow,
+                idx < arr.length - 1 && styles.summaryRowBorder
+              ]}
+            >
+              <View style={styles.summaryLabelCell}>
+                <Text style={styles.summaryLabelText}>{row.label}</Text>
+              </View>
+              <View style={styles.summaryValueCell}>
+                <Text style={styles.summaryValueText}>{row.value}</Text>
+              </View>
+              <View style={styles.summaryDescCell}>
+                <Text style={styles.summaryDescText}>{row.desc}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
       </View>
     </View>
   )
@@ -768,6 +831,64 @@ const styles = ScaledSheet.create({
     fontStyle: 'italic',
     textAlign: 'center',
     paddingVertical: '4@ms'
+  },
+  summaryTable: {
+    marginTop: '10@ms',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: '8@ms',
+    overflow: 'hidden',
+    backgroundColor: '#FFFFFF'
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch'
+  },
+  summaryRowBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E7EB'
+  },
+  summaryLabelCell: {
+    flex: 2.2,
+    paddingVertical: '8@ms',
+    paddingHorizontal: '6@ms',
+    backgroundColor: '#F9FAFB',
+    borderRightWidth: 1,
+    borderRightColor: '#E5E7EB',
+    justifyContent: 'center',
+    alignItems: 'center'
+  },
+  summaryLabelText: {
+    fontSize: '10.5@ms',
+    fontWeight: '700',
+    color: '#111827',
+    textAlign: 'center'
+  },
+  summaryValueCell: {
+    flex: 1.4,
+    paddingVertical: '8@ms',
+    paddingHorizontal: '4@ms',
+    borderRightWidth: 1,
+    borderRightColor: '#E5E7EB',
+    justifyContent: 'center',
+    alignItems: 'center'
+  },
+  summaryValueText: {
+    fontSize: '11.5@ms',
+    fontWeight: '700',
+    color: '#DC2626',
+    textAlign: 'center'
+  },
+  summaryDescCell: {
+    flex: 4,
+    paddingVertical: '8@ms',
+    paddingHorizontal: '8@ms',
+    justifyContent: 'center'
+  },
+  summaryDescText: {
+    fontSize: '10.5@ms',
+    color: '#4B5563',
+    lineHeight: '14@ms'
   }
 })
 
