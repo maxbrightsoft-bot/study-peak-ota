@@ -1284,7 +1284,7 @@
   "high_level": "상위 수준 질문",
   "longest_time": "가장 긴 시간",
   "asterisks": "별표",
-  "confidence_rate": "확신률",
+  "confidence_rate": "통합 확신 점수",
   "how_confident": "얼마나 확신하나요",
   "please_select_confidence": "확신도를 선택해주세요",
   "auto_next_question": "문제 자동넘김",
@@ -3016,5 +3016,13 @@
   "already_have_account": "이미 계정이 있으신가요?",
   "sign_in_now": "로그인",
   "sign_up_now": "지금 가입하기",
-  "sign_in_with_password": "비밀번호로 로그인"
+  "sign_in_with_password": "비밀번호로 로그인",
+  "confidence_choosing_rate": "확신 선택률",
+  "confidence_choosing_rate_desc": "찍지 않은 문제 중, 확신한 문제율",
+  "dont_know_rate": "찍기 선택률",
+  "dont_know_rate_desc": "전체 문제 중 찍은 문제의 비율",
+  "confidence_score": "확신 점수",
+  "confidence_score_desc": "확신하고 푼 문제 중 정답률",
+  "total_confidence_score_desc": "확신 선택률과 확신 점수를 고려한 통합 점수",
+  "confidence_score_unit": "점"
 }

@@ -1289,7 +1289,7 @@
   "high_level": "High-level questions",
   "longest_time": "Longest time",
   "asterisks": "Asterisks",
-  "confidence_rate": "Confidence Rate",
+  "confidence_rate": "Total Confidence Score",
   "how_confident": "How confident are you?",
   "please_select_confidence": "Please select confidence level",
   "auto_next_question": "Auto-advance question",
@@ -3023,5 +3023,13 @@
   "already_have_account": "Already have an account?",
   "sign_in_now": "Sign in",
   "sign_up_now": "Sign up now",
-  "sign_in_with_password": "Sign in with password"
+  "sign_in_with_password": "Sign in with password",
+  "confidence_choosing_rate": "Confidence choosing rate",
+  "confidence_choosing_rate_desc": "Rate of confident questions among non-guessed questions",
+  "dont_know_rate": "Don't know rate",
+  "dont_know_rate_desc": "Rate of guessed questions out of total questions",
+  "confidence_score": "Confidence score",
+  "confidence_score_desc": "Correct rate among confident questions",
+  "total_confidence_score_desc": "Combined score considering confidence choosing rate and confidence score",
+  "confidence_score_unit": " pts"
 }

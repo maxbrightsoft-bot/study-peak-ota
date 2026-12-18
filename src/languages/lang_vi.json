@@ -1303,7 +1303,7 @@
   "high_level": "Câu hỏi cấp cao",
   "longest_time": "Thời gian lâu nhất",
   "asterisks": "Dấu sao",
-  "confidence_rate": "Tỷ lệ tự tin",
+  "confidence_rate": "Điểm tự tin tổng hợp",
   "how_confident": "Bạn tự tin đến mức nào?",
   "please_select_confidence": "Vui lòng chọn mức độ tự tin",
   "auto_next_question": "Tự động chuyển câu",
@@ -3032,5 +3032,13 @@
   "already_have_account": "Đã có tài khoản?",
   "sign_in_now": "Đăng nhập",
   "sign_up_now": "Đăng ký ngay",
-  "sign_in_with_password": "Đăng nhập bằng mật khẩu"
+  "sign_in_with_password": "Đăng nhập bằng mật khẩu",
+  "confidence_choosing_rate": "Tỷ lệ chọn tự tin",
+  "confidence_choosing_rate_desc": "Tỷ lệ câu tự tin trong số các câu không đoán bừa",
+  "dont_know_rate": "Tỷ lệ đoán bừa",
+  "dont_know_rate_desc": "Tỷ lệ câu đoán bừa trên tổng số câu",
+  "confidence_score": "Điểm tự tin",
+  "confidence_score_desc": "Tỷ lệ trả lời đúng trong các câu đã tự tin",
+  "total_confidence_score_desc": "Điểm tổng hợp xét theo tỷ lệ chọn tự tin và điểm tự tin",
+  "confidence_score_unit": " điểm"
 }
