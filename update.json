@@ -1,7 +1,7 @@
 {
-  "version": "3.0.47",
-  "versionCode": 30047,
-  "downloadAndroidUrl": "https://github.com/maxbrightsoft-bot/study-peak-ota/releases/download/ota-v3-0-47/android.zip",
+  "version": "3.0.48",
+  "versionCode": 30048,
+  "downloadAndroidUrl": "https://github.com/maxbrightsoft-bot/study-peak-ota/releases/download/ota-v3-0-48/android.zip",
   "downloadIosUrl": "https://github.com/maxbrightsoft-bot/study-peak-ota/releases/download/ota-v3-0-47/ios.zip",
-  "buildTime": 1797566009
+  "buildTime": 1797695283
 }
