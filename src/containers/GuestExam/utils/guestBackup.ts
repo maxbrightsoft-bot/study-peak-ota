@@ -7,12 +7,17 @@ import {
   parseBackup,
   runBackupFlight,
   settleBackup,
-  StoredAnswerBackup
+  StoredAnswerBackup,
+  validRunningTime
 } from '@/utils/helpers/answerBackup'
+import { getExamEndTime } from '@/utils/helpers/answerBackupHistory'
+import { pickRefused, sendBackupSheet, sentTimesKey } from '@/utils/helpers/answerSendPolicy'
+import { noteLateAnswers, noteSavedAnswers } from '@/utils/helpers/lateAnswers'
+import { getServerNow, resyncServerTime } from '@/hooks/useServerTime'
 import { flushGuestAnswersApi, lateGuestAnswersApi } from '../apiClients'
 import { GUEST_RECOVER_PREFIX, GUEST_ROLLBACK_PREFIX } from '../configs/constants'
 import { getGuestDeviceKey } from './guestDevice'
-import { guestBackupKeys, GuestSession } from './guestSession'
+import { getGuestSession, guestBackupKeys, GuestSession } from './guestSession'
 
 type BackupQuestion = {
   id: number
@@ -29,8 +34,8 @@ type BackupQuestion = {
 type GuestBackup = Omit<StoredAnswerBackup, 'questions'> & { questions?: BackupQuestion[] }
 
 const toAnswerBody = (data: GuestBackup) => ({
-  lastAnswerTime: data.lastAnswerTime,
-  runningTime: data.runningTime || 0,
+  lastAnswerTime: data.lastAnswerTime ?? 0,
+  runningTime: validRunningTime(data.runningTime, data.questions),
   questions: (data.questions ?? []).map(i => ({
     questionId: i.id,
     selectedAnswers: i.selectedAnswers,
@@ -46,17 +51,20 @@ const toAnswerBody = (data: GuestBackup) => ({
 
 const rollbackKeyOf = (key: string) => key.replace(`${GUEST_RECOVER_PREFIX}.`, `${GUEST_ROLLBACK_PREFIX}.`)
 
+type SendResult = { outcome: AnswerOutcome; examEndTime?: number; response?: { data?: any } }
+
+const refusal = (error: unknown): SendResult => ({ outcome: classifyAnswerOutcome(undefined, error), examEndTime: getExamEndTime(error) })
+
 /** Late delivery: anonymous, with the device key and the attempt id stored in the backup. Older backups lack them: kept. */
-const sendLate = async (data: GuestBackup): Promise<AnswerOutcome> => {
-  if (!data.code || !data.studentExamSessionId) return 'retry'
+const sendLate = async (key: string, data: GuestBackup): Promise<SendResult> => {
+  if (!data.code || !data.studentExamSessionId) return { outcome: 'retry' }
   try {
-    const res = await lateGuestAnswersApi(
-      { code: data.code, domain: data.domain ?? '', isLearningSpace: !!data.isLearningSpace },
-      { ...toAnswerBody(data), deviceKey: await getGuestDeviceKey(), studentExamSessionId: data.studentExamSessionId }
-    )
-    return classifyAnswerOutcome(res)
+    const target = { code: data.code, domain: data.domain ?? '', isLearningSpace: !!data.isLearningSpace }
+    const body = { ...toAnswerBody(data), deviceKey: await getGuestDeviceKey(), studentExamSessionId: data.studentExamSessionId }
+    const response = await sendBackupSheet(body, sheet => lateGuestAnswersApi(target, sheet), resyncServerTime, getServerNow, sentTimesKey(key, data.studentExamSessionId))
+    return { outcome: classifyAnswerOutcome(response), response }
   } catch (error) {
-    return classifyAnswerOutcome(undefined, error)
+    return refusal(error)
   }
 }
 
@@ -80,18 +88,34 @@ const doDeliver = async (key: string, liveSession?: GuestSession): Promise<Answe
       return 'delivered'
     }
     if (data.rejected) return 'rejected'
-    let outcome: AnswerOutcome | undefined
+    let result: SendResult | undefined
     if (liveSession && isLiveAttempt(key, data, liveSession)) {
       try {
-        outcome = classifyAnswerOutcome(await flushGuestAnswersApi(liveSession, toAnswerBody(data)))
+        const response = await sendBackupSheet(toAnswerBody(data), sheet => flushGuestAnswersApi(liveSession, sheet), resyncServerTime, getServerNow, sentTimesKey(key, data.studentExamSessionId))
+        result = { outcome: classifyAnswerOutcome(response), response }
       } catch (error) {
         // 401: the token is gone (expired, revoked, ended); the device key still proves the attempt.
-        if (getHttpStatus(error) !== 401) outcome = classifyAnswerOutcome(undefined, error)
+        if (getHttpStatus(error) !== 401) result = refusal(error)
       }
     }
-    if (!outcome) outcome = await sendLate(data)
-    await settleBackup(key, data.lastAnswerTime, outcome, rollbackKeyOf(key))
-    return outcome
+    if (!result) result = await sendLate(key, data)
+    const { outcome, examEndTime, response } = result
+    // Only for the guest who is still here: never for the next one, or a student who signs in.
+    const isCurrentGuest = () => {
+      const current = getGuestSession()
+      return !!current && guestBackupKeys(current).recoverKey === key
+    }
+    if (outcome === 'delivered' && isCurrentGuest()) {
+      const { questions } = toAnswerBody(data)
+      const late = pickRefused(questions, response?.data)
+      noteSavedAnswers(key, questions.filter(question => !late.includes(question)))
+      noteLateAnswers(key, late)
+    }
+    const hasInTimeSheet = await settleBackup(key, data.lastAnswerTime, outcome, rollbackKeyOf(key), examEndTime, undefined, late => {
+      if (isCurrentGuest()) noteLateAnswers(key, late)
+    })
+    // Ends: each in-time sheet has fewer earlier ones.
+    return hasInTimeSheet ? doDeliver(key, liveSession) : outcome
   } catch {
     return 'retry'
   }

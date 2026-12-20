@@ -631,6 +631,9 @@
   "update_the_textbook_successfully": "교과서를 성공적으로 업데이트했습니다.",
   "create_the_textbook_successfully": "교과서를 성공적으로 만들었습니다.",
   "finish_exam_successful": "시험을 성공적으로 마쳤습니다",
+  "pop_quiz_answer_not_saved": "마지막 답안이 아직 저장되지 않았습니다. 연결을 확인한 후 시험종료를 다시 눌러 주세요.",
+  "answer_needs_connection": "연결이 끊겼어요. 인터넷을 확인해 주세요.",
+  "answer_unlocks_when_online": "인터넷이 다시 연결되면 자동으로 열려요. 또는 다시 시도를 눌러 주세요.",
   "cancel_exam_successful": "시험을 성공적으로 취소했습니다",
   "cancel_exam": "시험 취소",
   "you_has_been_kicked_out": "당신은 쫓겨났습니다",
@@ -1445,6 +1448,7 @@
   "show_remaining_time": "남은 시간 표시",
   "time_effect": "시간 효과",
   "exam_has_been_restarted": "시험이 다시 시작되었습니다",
+  "exam_questions_updated": "선생님이 시험지를 수정해서 다시 불러왔어요.",
   "textbook_has_been_restarted": "교재가 다시 시작되었습니다",
   "exam_has_been_paused": "시험이 일시 중지되었습니다",
   "exam_has_been_resumed": "시험이 재개되었습니다",
@@ -3024,5 +3028,9 @@
   "confidence_score": "확신 점수",
   "confidence_score_desc": "확신하고 푼 문제 중 정답률",
   "total_confidence_score_desc": "확신 선택률과 확신 점수를 고려한 통합 점수",
-  "confidence_score_unit": "점"
+  "confidence_score_unit": "점",
+  "fill_or_delete_empty_box": "비어 있는 답 칸을 채우거나 삭제해 주세요.",
+  "answer_not_saved_reloaded": "다른 곳에서 답안이 바뀌어 저장되지 않았습니다. 다시 시도해 주세요.",
+  "answer_not_accepted": "서버가 이 답안을 받지 않아 저장되지 않았습니다.",
+  "answer_after_exam_end": "시험이 끝나 저장되지 않았습니다."
 }

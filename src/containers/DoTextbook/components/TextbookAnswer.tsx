@@ -1,10 +1,10 @@
-import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react'
+import React, { useState, useRef, useCallback, useMemo } from 'react'
 import { View, TouchableOpacity, ScrollView } from 'react-native'
 import { Text } from 'react-native-paper'
 import { Ionicons } from '@expo/vector-icons'
 import _ from 'lodash'
 import { QuestionAnswerType, ConfidenceLevel } from '../../../utils/enums'
-import { hasAnyTextualAnswer, isTextualAnswerEmpty } from '@/utils/helpers'
+import { hasAnyTextualAnswer, hasBlankTextAnswer, isTextualAnswerEmpty } from '@/utils/helpers'
 import { palette, TYPO } from '@/theme'
 import { PreparedQuestionResponse, TextbookQuestion } from '../config/types'
 import * as Yup from 'yup'
@@ -19,15 +19,15 @@ interface Props {
   onClose: () => void
   isLastQuestion: boolean
   question: PreparedQuestionResponse
-  updateQuestionAnswer: ({ questionId, textualAnswers, answer }: TextbookQuestion) => void
-  updateQuestionConfidence?: (questionId: number, confidence?: ConfidenceLevel) => void
+  updateQuestionAnswer: ({ questionId, textualAnswers, answer }: TextbookQuestion) => void | Promise<void>
+  updateQuestionConfidence?: (questionId: number, confidence?: ConfidenceLevel) => void | Promise<void>
   disabled?: boolean
 }
 
 const schema = (t: any) => {
   return Yup.object().shape({
     textualAnswers: Yup.array()
-      .of(Yup.string().trim().required(t('correct_answer_is_required')))
+      .of(Yup.string().test('not-blank', t('fill_or_delete_empty_box'), value => !isTextualAnswerEmpty(value)))
       .min(1, t('correct_answer_is_required'))
       .required(t('correct_answer_is_required'))
   })
@@ -35,15 +35,16 @@ const schema = (t: any) => {
 
 const TextbookAnswer = ({ t, question, isLastQuestion, onClose, updateQuestionAnswer, updateQuestionConfidence, disabled }: Props) => {
   const isAutoNextQuestion = useAppStore(state => state.isAutoNextQuestion)
-  const [selectedAnswers, setSelectedAnswers] = useState<number[]>(question?.selectedAnswers ?? [])
-  const [confidence, setConfidence] = useState<ConfidenceLevel | undefined>(question?.confidence)
-  const confidenceRef = useRef<ConfidenceLevel | undefined>(question?.confidence)
+  // Only until the tap is settled: after it the question's own choice shows, so a reload, a recovery, a rollback or a
+  // refused tap shows here too.
+  const [tappedAnswers, setTappedAnswers] = useState<number[]>()
+  const lastTap = useRef(0)
+  const selectedAnswers: number[] = tappedAnswers ?? question?.selectedAnswers ?? []
+  // The same for the confidence.
+  const [tappedConfidence, setTappedConfidence] = useState<ConfidenceLevel>()
+  const lastConfidenceTap = useRef(0)
+  const confidence = tappedConfidence ?? question?.confidence
   const answers = question.textualAnswers?.length ? question.textualAnswers : ['']
-  useEffect(() => {
-    setSelectedAnswers(question?.selectedAnswers ?? [])
-    setConfidence(question?.confidence)
-    confidenceRef.current = question?.confidence
-  }, [question?.id, question?.confidence])
 
   const handleSelectAnswer = (num: number, type: QuestionAnswerType) => {
     if (disabled) return
@@ -65,10 +66,17 @@ const TextbookAnswer = ({ t, question, isLastQuestion, onClose, updateQuestionAn
       nextSelected = selectedAnswers.includes(num) ? [] : [num]
     }
 
-    setSelectedAnswers(nextSelected)
-    updateQuestionAnswer({ questionId: question?.id || 0, answer: num })
+    const settled = updateQuestionAnswer({ questionId: question?.id || 0, answer: num })
+    if (settled) {
+      const tap = ++lastTap.current
+      setTappedAnswers(nextSelected)
+      const showQuestion = () => {
+        if (lastTap.current === tap) setTappedAnswers(undefined)
+      }
+      settled.then(showQuestion, showQuestion)
+    }
     const willBeAnswered = nextSelected.length > 0
-    const hasConfidence = confidenceRef.current !== undefined && confidenceRef.current !== null
+    const hasConfidence = confidence !== undefined && confidence !== null
     if (isLastQuestion && willBeAnswered && hasConfidence && isAutoNextQuestion) {
       onClose()
     }
@@ -84,9 +92,15 @@ const TextbookAnswer = ({ t, question, isLastQuestion, onClose, updateQuestionAn
 
   const handleConfidenceSelect = (level: ConfidenceLevel) => {
     if (disabled) return
-    confidenceRef.current = level
-    setConfidence(level)
-    updateQuestionConfidence?.(question.id, level)
+    const settled = updateQuestionConfidence?.(question.id, level)
+    if (settled) {
+      const tap = ++lastConfidenceTap.current
+      setTappedConfidence(level)
+      const showQuestion = () => {
+        if (lastConfidenceTap.current === tap) setTappedConfidence(undefined)
+      }
+      settled.then(showQuestion, showQuestion)
+    }
     if (isLastQuestion && isAnswerChecked && isAutoNextQuestion) {
       onClose()
     }
@@ -109,18 +123,17 @@ const TextbookAnswer = ({ t, question, isLastQuestion, onClose, updateQuestionAn
                             updateQuestionAnswer({
                 questionId: question.id,
                 textualAnswers: values.textualAnswers,
-                confidence: confidenceRef.current
+                confidence
               })
-              const hasConf = confidenceRef.current !== undefined && confidenceRef.current !== null
+              const hasConf = confidence !== undefined && confidence !== null
               if (isLastQuestion && hasConf && isAutoNextQuestion) onClose()
             }}
             enableReinitialize
           >
-            {({ values, errors, handleSubmit }) => {
+            {({ values, errors, handleSubmit, validateForm }) => {
               const isButtonDisabled =
                 disabled ||
-                !values.textualAnswers?.length ||
-                values.textualAnswers.some((i: string) => isTextualAnswerEmpty(i))
+                !values.textualAnswers?.length
 
               return (
                 <>
@@ -143,7 +156,16 @@ const TextbookAnswer = ({ t, question, isLastQuestion, onClose, updateQuestionAn
                       isButtonDisabled && styles.disabledButton
                     ]}
                     disabled={isButtonDisabled}
-                    onPress={() => !isButtonDisabled && handleSubmit()}
+                    onPress={() => {
+                      if (isButtonDisabled) return
+                      if (hasBlankTextAnswer(values.textualAnswers)) {
+                        // Marks every blank box, also one never typed in.
+                        validateForm()
+                        toast.error(t('fill_or_delete_empty_box'))
+                        return
+                      }
+                      handleSubmit()
+                    }}
                   >
                     <Text style={[styles.confirmButtonText, isButtonDisabled && { color: palette.grey[500] }]}>{t('registration')}</Text>
                   </TouchableOpacity>

@@ -16,11 +16,12 @@ import {
 import { getGuestErrorMessage, getGuestErrorStatus, isRetakeLost, retryWhileRetakePending } from '../configs/helpers'
 import { GuestResultResponse } from '../configs/types'
 import { getHttpStatus } from '@/utils/helpers/answerBackup'
+import { isLateAnswerMessageShown, onLateAnswer, takeLateAnswers } from '@/utils/helpers/lateAnswers'
 import { flushGuestBackup } from '../utils/guestBackup'
 import { queueGuestEnd } from '../utils/guestPendingEnd'
 import { dropGuestState, endUnusedRetake, forgetGuestAttempt, resetToGuestStart } from '../utils/guestNavigation'
 import { saveGuestResumePointer } from '../utils/guestDevice'
-import { getGuestSession, guestAttemptScope, GuestSession, rememberGuestAttempt, setGuestSession } from '../utils/guestSession'
+import { getGuestSession, guestAttemptScope, guestBackupKeys, GuestSession, rememberGuestAttempt, setGuestSession } from '../utils/guestSession'
 
 const useGuestResult = () => {
   const { t } = useTranslation()
@@ -70,6 +71,11 @@ const useGuestResult = () => {
     leftRef.current = true
     setIsLeaving(true)
     const session = sessionRef.current
+    const showStart = () => {
+      // Not for the next guest.
+      if (session && isLateAnswerMessageShown(guestBackupKeys(session).recoverKey)) toast.dismiss()
+      resetToGuestStart()
+    }
     if (session) {
       // Send any answers still in the local backup while the token is valid; undelivered ones stay for the app flusher.
       await flushGuestBackup(session).catch(() => false)
@@ -80,11 +86,11 @@ const useGuestResult = () => {
     }
     if (retakeLostRef.current) {
       // The code screen resumes the attempt, or forgets the pointer when there is none.
-      dropGuestState({ keepScope: session?.backupScope }).finally(resetToGuestStart)
+      dropGuestState({ keepScope: session?.backupScope }).finally(showStart)
       return
     }
     // The pointer must be gone before the code screen takes focus, or it would resume this child.
-    forgetGuestAttempt().finally(resetToGuestStart)
+    forgetGuestAttempt().finally(showStart)
   }, [])
 
   /** Re-sends the leftover answers, then loads the result (409 = the attempt is still closing: retry shortly). */
@@ -138,6 +144,12 @@ const useGuestResult = () => {
     }
   }, [])
 
+  /** An answer made after the end was not saved: told once, and not on the way out. */
+  const tellLateAnswers = useCallback(() => {
+    const session = sessionRef.current
+    if (session && !leftRef.current && takeLateAnswers(guestBackupKeys(session).recoverKey)) toast.error(t('answer_after_exam_end'))
+  }, [t])
+
   /** Starts the next attempt on its own token and backup scope, and opens the exam in place of this screen. */
   const handleRetake = useCallback(async () => {
     const session = sessionRef.current
@@ -179,8 +191,10 @@ const useGuestResult = () => {
       // 404 InvalidExamCode: the exam can't be joined any more; "invalid code" makes no sense on this screen.
       setRetakeError(status === 404 ? t('guest_retake_not_allowed') : getGuestErrorMessage(t, err))
       setSecondsLeft(GUEST_RETAKE_ERROR_SECONDS)
+      // The flush above may have left out an answer, and this result stays.
+      tellLateAnswers()
     }
-  }, [navigation, t])
+  }, [navigation, t, tellLateAnswers])
 
   /** "Take again" asks first: on a shared tablet the next child must not retake under this child's name. */
   const openRetakeConfirm = useCallback(() => {
@@ -327,6 +341,13 @@ const useGuestResult = () => {
   }, [navigation, handleLeave, cancelRetakeConfirm, closeChooser])
 
   const isReady = !!result || !!error
+
+  // When the result is there to see the message on, also when the send of the answer ends later.
+  useEffect(() => {
+    if (!isReady) return
+    tellLateAnswers()
+    return onLateAnswer(tellLateAnswers)
+  }, [isReady, tellLateAnswers])
 
   // Visible countdown (10 s, or 60 s after a failed retake) once a result is shown, then "next student". Never on an error, while the next
   // attempt is being started, while a dialog (retake confirm, attempt chooser) is open, or with a screen reader on: hearing the result takes longer.

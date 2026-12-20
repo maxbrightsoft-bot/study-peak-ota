@@ -6,9 +6,11 @@ import { useNavigation, useRoute, useIsFocused } from '@react-navigation/native'
 import { useEffect, useState, useRef } from 'react';
 import { getErrorMessage, toast } from '@/utils/helpers';
 import { Routes } from '@/navigators/RouteName';
-import { apiJoinExam, getQuestionExam } from '@/containers/DoExam/apiClients';
+import { apiJoinExam, finishExam, getQuestionExam } from '@/containers/DoExam/apiClients';
 import useServerTime from '@/hooks/useServerTime';
 import { DATE_TIME_MIN_VALUE } from '@/utils/constants';
+import { buildPopQuizSheet, isSameTextAnswer, restampRefused } from '../popQuizSheet';
+import usePopQuizBackup, { POP_QUIZ_REQUEST_TIMEOUT_MS } from './usePopQuizBackup';
 
 const usePopQuizTake = () => {
   const navigation = useNavigation<any>();
@@ -21,6 +23,21 @@ const usePopQuizTake = () => {
   const [currentQuizId, setCurrentQuizId] = useState<number | undefined>(route.params?.quizId);
   const currentQuizIdRef = useRef(currentQuizId);
   currentQuizIdRef.current = currentQuizId;
+  /** The quiz in front, if this screen is. */
+  const openCodeRef = useRef<string | undefined>(undefined);
+  openCodeRef.current = isFocused ? code : undefined;
+  useEffect(() => () => {
+    openCodeRef.current = undefined;
+  }, []);
+  const isAway = () => openCodeRef.current !== code;
+
+  // Changes when the student leaves, or the quiz is loaded again.
+  const visitRef = useRef(0);
+  /** Call it when work starts: tells later whether the student is still on that same visit. */
+  const trackVisit = () => {
+    const visit = visitRef.current;
+    return () => visitRef.current === visit;
+  };
   const routeRestartAt = route.params?.restartAt;
   const [studentExamSessionId, setStudentExamSessionId] = useState<number | undefined>(route.params?.studentExamSessionId);
   const studentExamSessionIdRef = useRef(studentExamSessionId);
@@ -39,6 +56,9 @@ const usePopQuizTake = () => {
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<number, number[]>>({});
   const [textAnswers, setTextAnswers] = useState<Record<number, string[]>>({});
+  // Mirror the two states above: two quick taps must both count.
+  const answersRef = useRef<Record<number, number[]>>({});
+  const textAnswersRef = useRef<Record<number, string[]>>({});
   const [elapsedTime, setElapsedTime] = useState(0);
   const [sessionStartTime, setSessionStartTime] = useState<number>(0);
   const [initialRunningTime, setInitialRunningTime] = useState<number>(0);
@@ -51,6 +71,114 @@ const usePopQuizTake = () => {
   const [editAnswers, setEditAnswers] = useState<number[]>([]);
   const [editTextAnswers, setEditTextAnswers] = useState<string[]>([]);
   const [saveLoading, setSaveLoading] = useState(false);
+
+  const { getUnsent, getRefused, saveTap, send, deliver, flush, recover, discard } = usePopQuizBackup({ code, isFocused });
+
+  const showAnswers = (next: Record<number, number[]>) => {
+    answersRef.current = next;
+    setAnswers(next);
+  };
+
+  const showTextAnswers = (next: Record<number, string[]>) => {
+    textAnswersRef.current = next;
+    setTextAnswers(next);
+  };
+
+  /** All the answers, with the given question answered now. */
+  const buildSheet = (questionId: number) => {
+    const now = getServerNow();
+    const refused = getRefused();
+    return buildPopQuizSheet({
+      questions,
+      previous: getUnsent() ?? (refused && restampRefused(refused, questions, now)),
+      questionId,
+      selected: answersRef.current[questionId] || [],
+      textual: textAnswersRef.current[questionId] || [],
+      timing: { now, questionStartTime, sessionStartTime, initialRunningTime },
+      studentExamSessionId: studentExamSessionIdRef.current,
+    });
+  };
+
+  const backUpTap = (questionId: number) => {
+    if (!code) return;
+    const sheet = buildSheet(questionId);
+    // The server can't take an empty sheet. The last answer stays: it may be the only one made in time.
+    if (sheet.questions.some(q => q.answerTime > 0)) saveTap(sheet);
+  };
+
+  const changeSelected = (question: any, update: (current: number[]) => number[]) => {
+    const current = answersRef.current[question.id] || [];
+    const next = update(current);
+    if (JSON.stringify(next) === JSON.stringify(current)) return;
+    showAnswers({ ...answersRef.current, [question.id]: next });
+    backUpTap(question.id);
+  };
+
+  /** The latest typed boxes (not the last render's), undefined before the student typed. */
+  const getTextAnswers = (questionId: number): string[] | undefined => textAnswersRef.current[questionId];
+
+  const changeTextual = (question: any, update: (current: string[]) => string[]) => {
+    const current = textAnswersRef.current[question.id]
+      || Array.from({ length: question.numberOfAnswers || 1 }, () => '');
+    const next = update(current);
+    if (next.length === current.length && next.every((answer, index) => isSameTextAnswer(answer, current[index]))) return;
+    showTextAnswers({ ...textAnswersRef.current, [question.id]: next });
+    backUpTap(question.id);
+  };
+
+  /** Sends the unsent answers with the time they were made (Next may be tapped much later, e.g. offline). */
+  const sendCurrent = async (question: any) => {
+    let sheet = getUnsent();
+    if (!sheet) {
+      sheet = buildSheet(question.id);
+      await saveTap(sheet);
+    }
+    const res = await send(sheet);
+    // An in-time answer is taken after the end too: the teacher's end may have been missed while offline.
+    const quizStatus = res.data?.data?.status;
+    const isQuizEnded = quizStatus === ExamStatus.Completed || quizStatus === 'Completed';
+    return { res, sheet, isQuizEnded };
+  };
+
+  /**
+   * After an invalid-request refusal: the server's saved answers, times and running time become the base of the
+   * next sheet. The answers on screen are kept, so the next tap sends them again.
+   */
+  const resyncWithServer = async () => {
+    if (!code) return;
+    try {
+      const res = await getQuestionExam(code);
+      const data = res.data?.data || res.data;
+      const serverQuestions: any[] = data?.questionGroups?.flatMap((qg: any) => qg.questions) || [];
+      setQuestions(prev => prev.map(q => {
+        const saved = serverQuestions.find(item => item.id === q.id);
+        return saved
+          ? { ...q, duration: saved.duration, answerTime: saved.answerTime, selectedAnswers: saved.selectedAnswers, textualAnswers: saved.textualAnswers, isUnsent: false }
+          : q;
+      }));
+      const now = getServerNow();
+      setInitialRunningTime(Math.max(initialRunningTime + now - sessionStartTime, data?.runningTime || 0));
+      setSessionStartTime(now);
+      if (data?.rowVersion) setRowVersion(data.rowVersion);
+    } catch (err) {
+      if (__DEV__) console.warn('[PopQuiz] Failed to reload the saved answers', err);
+    }
+  };
+
+  /** Null unless the quiz is finished (or already was): otherwise there may be no result yet. */
+  const finishQuiz = async (): Promise<{ studentExamSessionId?: number } | null> => {
+    try {
+      const res = await finishExam(code, undefined, { timeout: POP_QUIZ_REQUEST_TIMEOUT_MS });
+      return {
+        studentExamSessionId: res.data?.data?.studentExamSessionId || res.data?.studentExamSessionId || studentExamSessionIdRef.current,
+      };
+    } catch (err: any) {
+      // 420: the quiz is already finished. Any other failure: stay, the screen shows the error.
+      if (err?.response?.status !== 420) return null;
+      console.warn('[PopQuiz] finishExam error (navigating to result anyway):', err.response.data);
+      return { studentExamSessionId: studentExamSessionIdRef.current };
+    }
+  };
 
   useEffect(() => {
     if (questions.length > 0 && currentQuestionIndex < questions.length) {
@@ -103,6 +231,7 @@ const usePopQuizTake = () => {
                   || res.data?.studentExamSessionId
                   || res.data?.data?.id
                   || res.data?.id;
+                await discard();
                 toast.info(t('exam_has_been_restarted'));
                 setStudentExamSessionId(nextStudentExamSessionId);
                 setRestartSeq(prev => prev + 1);
@@ -114,13 +243,17 @@ const usePopQuizTake = () => {
           },
           {
             eventName: ExamEvent.TerminateExam,
-            handler: () => {
+            handler: async () => {
               if (!isMounted) return;
               toast.info(t('exam_has_been_finished_by_teacher'));
+              await flush();
+              // Not isMounted: this effect also runs again when the quiz info loads.
+              if (openCodeRef.current !== code) return;
               navigation.navigate(Routes.Auth.PopQuizResult, {
                 quizId: currentQuizIdRef.current || route.params?.quizId,
                 code,
                 studentExamSessionId: studentExamSessionIdRef.current,
+                refreshAt: Date.now(),
               });
             }
           }
@@ -147,13 +280,16 @@ const usePopQuizTake = () => {
   }, [pusher, code, academyDomain, isFocused, quizInfo?.academy?.domain, quizInfo?.academyDomain]);
 
   useEffect(() => {
+    visitRef.current += 1;
+    const isSameVisit = trackVisit();
     const fetchQuestions = async () => {
       if (!isFocused) return;
       try {
         setLoading(true);
+        setNextLoading(false);
         setQuestions([]);
-        setAnswers({});
-        setTextAnswers({});
+        showAnswers({});
+        showTextAnswers({});
         setCurrentQuestionIndex(0);
         setElapsedTime(0);
         setSessionStartTime(0);
@@ -168,12 +304,17 @@ const usePopQuizTake = () => {
         setCurrentQuizId(route.params?.quizId);
 
         let loadedQuestions: any[] = [];
+        let attemptId: number | undefined;
         let runningTimeVal = 0;
         let examIdToFetch = route.params?.quizId;
         let sessionStatusFromCode: any = undefined;
 
         if (code) {
+          // Answers left unsent the last time go first: the server's times must not change after they are loaded.
+          await deliver();
+          if (!isSameVisit()) return;
           const res = await getQuestionExam(code);
+          if (!isSameVisit()) return;
           const responseData = res.data?.data || res.data;
           loadedQuestions = responseData?.questionGroups?.flatMap((qg: any) => qg.questions) || [];
           runningTimeVal = responseData?.runningTime || 0;
@@ -181,6 +322,7 @@ const usePopQuizTake = () => {
           sessionStatusFromCode = responseData?.status;
 
           const activeSessionId = responseData?.studentExamSessionId || responseData?.id;
+          attemptId = activeSessionId;
           if (activeSessionId) {
             setStudentExamSessionId(activeSessionId);
           }
@@ -208,6 +350,7 @@ const usePopQuizTake = () => {
         if (examIdToFetch) {
           try {
             const infoRes = await getExamByIdApi(examIdToFetch);
+            if (!isSameVisit()) return;
             const infoData = infoRes.data?.data || infoRes.data;
 
             let resolvedStatus =
@@ -219,6 +362,7 @@ const usePopQuizTake = () => {
             if (resolvedStatus === undefined || resolvedStatus === ExamStatus.Default) {
               try {
                 const recentRes = await getRecentPopQuizzesApi(50);
+                if (!isSameVisit()) return;
                 const recentList = recentRes.data?.items || recentRes.data || [];
                 const matched = recentList.find((q: any) => q.id === examIdToFetch || (code && q.code === code));
                 if (matched?.popQuizStatus !== undefined) {
@@ -243,6 +387,25 @@ const usePopQuizTake = () => {
           } catch (err) {
             console.warn('[PopQuiz] Failed to fetch exam info:', err);
           }
+        }
+        if (!isSameVisit()) return;
+
+        const recovered = code ? await recover(attemptId) : null;
+        if (!isSameVisit()) return;
+        if (recovered) {
+          runningTimeVal = Math.max(runningTimeVal, recovered.runningTime);
+          loadedQuestions = loadedQuestions.map(q => {
+            const unsent = recovered.questions.find(item => item.id === q.id && item.answerTime > 0);
+            return unsent
+              ? {
+                  ...q,
+                  ...unsent,
+                  duration: Math.max(q.duration || 0, unsent.duration),
+                  answerTime: new Date(unsent.answerTime).toISOString(),
+                  isUnsent: !q.answerTime || new Date(q.answerTime).getTime() !== unsent.answerTime,
+                }
+              : q;
+          });
         }
 
         setQuestions(loadedQuestions);
@@ -275,8 +438,8 @@ const usePopQuizTake = () => {
             }
           }
         });
-        setAnswers(initialAnswers);
-        setTextAnswers(initialTextAnswers);
+        showAnswers(initialAnswers);
+        showTextAnswers(initialTextAnswers);
 
         // Find the first unanswered question
         const firstUnansweredIndex = loadedQuestions.findIndex((q: any) => {
@@ -297,15 +460,19 @@ const usePopQuizTake = () => {
 
         setElapsedTime(0);
       } catch (err) {
+        if (!isSameVisit()) return;
         console.error('Failed to load questions', err);
         toast.error(t('failed_to_load_questions'));
         navigation.goBack();
       } finally {
-        setLoading(false);
+        if (isSameVisit()) setLoading(false);
       }
     };
 
     fetchQuestions();
+    return () => {
+      visitRef.current += 1;
+    };
   }, [code, route.params?.quizId, route.params?.studentExamSessionId, routeRestartAt, restartSeq, isFocused]);
 
   const handleSaveAnswers = async () => {
@@ -388,7 +555,6 @@ const usePopQuizTake = () => {
 
   return {
     t,
-    setTextAnswers,
     quizId: currentQuizId || route.params?.quizId,
     navigation,
     code,
@@ -401,17 +567,19 @@ const usePopQuizTake = () => {
     textAnswers,
     elapsedTime,
     formatTime,
-    setAnswers,
+    changeSelected,
+    changeTextual,
+    getTextAnswers,
+    sendCurrent,
+    resyncWithServer,
+    finishQuiz,
+    trackVisit,
+    isAway,
     setNextLoading,
     setCurrentQuestionIndex,
     setQuestions,
-    sessionStartTime,
     setSessionStartTime,
-    initialRunningTime,
     setInitialRunningTime,
-    questionStartTime,
-    setQuestionStartTime,
-    getServerNow,
     setStudentExamSessionId,
     rowVersion,
     setRowVersion,

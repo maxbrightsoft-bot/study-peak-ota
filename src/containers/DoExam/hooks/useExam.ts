@@ -13,7 +13,7 @@ import {
   QuestionResponse,
 } from "../config/types";
 import _ from "lodash";
-import useExamSolving from "./useExamSolving";
+import useExamSolving, { POP_QUIZ_WAIT_MS } from "./useExamSolving";
 import { useTranslation } from "react-i18next";
 import moment from "moment";
 import { ActivityAction, ActivityResource, AppScreen, ExamEvent, ExamStatus, ExamType, QuestionAnswerType } from "@/utils/enums";
@@ -38,12 +38,18 @@ import { useActivityTracking } from '@/hooks/useActivityTracking';
 import { useKeepAwake } from 'expo-keep-awake';
 import useAlarm from '@/layouts/hooks/useAlarm';
 import { triggerOfflineSync } from '@/services/offlineSync';
+import { getDataStorage } from '@/utils/storage';
+import { getHttpStatus, loadPastDelivery } from '@/utils/helpers/answerBackup';
+import { ANSWER_REQUEST_TIMEOUT_MS, isPermanentRefusal, rejoinDelay } from '@/utils/helpers/answerSendPolicy';
+import { lateAnswersHidden } from '@/utils/helpers/lateAnswers';
 import { getGuestSession, GuestSession, rememberGuestAttempt } from '@/containers/GuestExam/utils/guestSession';
 import { readExtraDuration } from '../config/parsePusherPayload';
-import { applyServerPause } from '../config/pauseSync';
+import { applyServerPause, isOutdatedPauseEvent } from '../config/pauseSync';
 import { followsLiveTimer, isAttemptPaused } from '../config/liveEvents';
 
 const ENDED_CHECK_RETRY_MS = 3000;
+/** The screen takes no answers while it joins a restarted exam: a join that hangs must end. */
+const REJOIN_TIMEOUT_MS = 15000;
 
 type Props = {
   examCode: string;
@@ -93,6 +99,29 @@ const isCodeClosedError = (error: any) => {
   return errorKey === "ExamCodeClosed" || message === "ExamCodeClosed";
 };
 
+// The server's question groups as the screen's flat question list (answer time/duration read as UTC).
+const mapQuestionGroups = (questionGroups: QuestionGroupResponse[]) => {
+  const responseQuestions: QuestionResponse[] = questionGroups.reduce(
+    (acc: QuestionResponse[], item: QuestionGroupResponse) => acc.concat(item.questions), []
+  );
+  return responseQuestions.map((i, index) => {
+    const hasValidTime =
+      i.answerTime &&
+      i.answerTime !== DATE_MIN_VALUE &&
+      i.answerTime !== DATE_TIME_MIN_VALUE &&
+      !String(i.answerTime).startsWith('0001-01-01');
+    const parsedTime = hasValidTime ? moment.utc(i.answerTime).valueOf() : 0;
+    const answerTime = parsedTime > 0 ? parsedTime : 0;
+    const duration = answerTime > 0 ? Math.max(1000, Math.round(i.duration || 0)) : 0;
+    return {
+      ...i,
+      questionIndex: index,
+      answerTime: duration > 0 && answerTime > 0 ? answerTime : 0,
+      duration: duration > 0 && answerTime > 0 ? duration : 0,
+    };
+  });
+};
+
 const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGuestExit }: Props) => {
   const isGuest = !!guest;
   const { t } = useTranslation();
@@ -137,7 +166,12 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
   const [openUnsolvedLeaveDialog, setOpenUnsolvedLeaveDialog] = useState<boolean>(false)
   const { getServerNow } = useServerTime();
   const { track, trackError } = useActivityTracking({ screen: AppScreen.DoExam })
-  const { handleStopAlarm } = useAlarm(false, [])
+  const { handleStopAlarm: stopAlarm } = useAlarm(false, [])
+  /** Also hides the toast that is showing: a message about an answer that was not saved is told again at the end. */
+  const handleStopAlarm = () => {
+    if (recoverKeyRef.current) lateAnswersHidden(recoverKeyRef.current);
+    stopAlarm();
+  };
   useKeepAwake();
 
   const handleOpenLeaveDialog = useCallback(() => {
@@ -169,7 +203,8 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
   const handleGetInfoExam = async () => {
     try {
       const response = await getExamInfoApi(examCode);
-      setExamSession(response.data);
+      // Another exam may be open by now.
+      if (examCodeRef.current === examCode) setExamSession(response.data);
     } catch (error) {
     }
   };
@@ -389,17 +424,31 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     }
   }
 
-  const getQuestionExams = async (showErrorMessage: boolean = false) => {
-    if (!examCode || (isGuest ? !getGuestSession() : !academyDomain || !userId)) return;
+  // isOutdated: a newer restart or another visit loads the exam itself; this answer then changes nothing on the screen.
+  // Only the newest load is shown; leaving makes every load old.
+  const loadCountRef = useRef(0);
+  // timeout: for a load after which the student must get on, saved or not. Resolves true when the exam is loaded.
+  const getQuestionExams = async (showErrorMessage: boolean = false, isOutdatedVisit?: () => boolean, timeout?: number): Promise<boolean> => {
+    if (!examCode || (isGuest ? !getGuestSession() : !academyDomain || !userId)) return false;
+    const load = ++loadCountRef.current;
+    const isOutdated = () => load !== loadCountRef.current || !!isOutdatedVisit?.();
 
     setEnding(false);
+    // A new look at the exam: a restart made while the screen was away sent no event, so the next end is a new one.
+    isTerminatingRef.current = false;
     setNotFoundExam(false);
     setLoadingWithoutOverlay(true);
     setIsLoadingQuestions(true);
     const nowTime = getServerNow();
+    let isLate = false;
 
     try {
-      const res = await getQuestionExam(examCode);
+      const backupKey = recoverKeyRef.current;
+      const res = await loadPastDelivery(() => (timeout ? getQuestionExam(examCode, { timeout }) : getQuestionExam(examCode)), async () => !!backupKey && !!(await getDataStorage(backupKey)));
+      if (isOutdated()) {
+        isLate = true;
+        return false;
+      }
       const data = res.data?.data;
       const isCompleted = data?.isLate
         ? data?.lateStatus === ExamStatus.Completed
@@ -421,39 +470,25 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
         setLoadingWithoutOverlay(false);
         setLoading(false);
         setIsLoadingQuestions(false);
-        return;
+        return true;
       }
 
       const questionGroupsResponse: QuestionGroupResponse[] = data?.questionGroups || [];
-      const responseQuestions: QuestionResponse[] = questionGroupsResponse.reduce(
-        (acc: QuestionResponse[], item: QuestionGroupResponse) => {
-          return acc.concat(item.questions);
-        }, []
-      );
-
-      const questions = responseQuestions.map((i, index) => {
-        const hasValidTime =
-          i.answerTime &&
-          i.answerTime !== DATE_MIN_VALUE &&
-          i.answerTime !== DATE_TIME_MIN_VALUE &&
-          !String(i.answerTime).startsWith('0001-01-01');
-        const parsedTime = hasValidTime ? moment.utc(i.answerTime).valueOf() : 0;
-        const answerTime = parsedTime > 0 ? parsedTime : 0;
-        const duration = answerTime > 0 ? Math.max(1000, Math.round(i.duration || 0)) : 0;
-        return {
-          ...i,
-          questionIndex: index,
-          answerTime: duration > 0 && answerTime > 0 ? answerTime : 0,
-          duration: duration > 0 && answerTime > 0 ? duration : 0,
-        };
-      });
+      const questions = mapQuestionGroups(questionGroupsResponse);
 
       setQuestionList(questions);
       setQuestionListMapped(questionGroupsResponse);
       setEndExam(!!data?.finishTime && data?.finishTime !== DATE_TIME_MIN_VALUE);
+      return true;
     } catch (err) {
+      if (isOutdated()) {
+        isLate = true;
+        return false;
+      }
+      // No answer within the limit: the error's own text is not translated.
+      const isTimeout = (err as { code?: string })?.code === 'ECONNABORTED';
       (firstLoadRef.current || showErrorMessage) &&
-        toast.error(getErrorMessage(t, err));
+        toast.error(isTimeout ? t("check_network_and_try_again") : getErrorMessage(t, err));
       setNotFoundExam(true);
       trackError(err, {
         resourceType: ActivityResource.Exam,
@@ -470,11 +505,14 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
         action: 'GET_QUESTION_EXAM',
         examCode
       })
+      return false;
     } finally {
-      setLoadingWithoutOverlay(false);
-      setLoading(false);
-      setIsLoadingQuestions(false);
-      if (firstLoadRef.current) firstLoadRef.current = false;
+      if (!isLate) {
+        setLoadingWithoutOverlay(false);
+        setLoading(false);
+        setIsLoadingQuestions(false);
+        if (firstLoadRef.current) firstLoadRef.current = false;
+      }
     }
   };
 
@@ -495,26 +533,69 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
 
 
   // Set right after useExamSolving below; read at call time.
-  const flushAllAnswersRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const recoverKeyRef = useRef<string | undefined>(undefined);
+  const flushAllAnswersRef = useRef<(popQuizWaitMs?: number) => Promise<boolean>>(() => Promise.resolve(true));
+  const settleQuietRefusalRef = useRef<() => void>(() => {});
+  const showFinishRefusalRef = useRef<(isExamOver: boolean) => void>(() => {});
+  const isFinishingRef = useRef(false);
+  // Set right after useExamSolving below; read at call time.
+  const isScreenLeftRef = useRef<() => boolean>(() => false);
+  const isRejoiningRef = useRef<() => boolean>(() => false);
+  /** A teacher end event is being handled (its flush is still running): a duplicate must not run it again. */
+  const isTerminatingRef = useRef(false);
+  const examCodeRef = useRef(examCode);
+  examCodeRef.current = examCode;
+  // One terminate per attempt: another exam, or a restart, opens the way again.
+  useEffect(() => {
+    isTerminatingRef.current = false;
+  }, [examCode]);
   const handleFinishExam = useCallback(async () => {
     if (!isAllQuestionsAnswered(questionList)) {
       return;
     }
+    // Restarted: it would finish the new, empty attempt.
+    if (isRejoiningRef.current()) return;
+    const isPopQuiz = exam?.examType === ExamType.PopQuiz;
+    // A second tap while the first waits for the save must not send Finish twice.
+    if (isPopQuiz && isFinishingRef.current) return;
+    isFinishingRef.current = isPopQuiz;
     const nowTime = getServerNow();
+    let isFinished = false;
     setLoadingWithoutOverlay(true);
     handleCloseAnswerSheet();
     handleCloseFinishConfirmDialog();
     handleCloseLeaveDialog();
     try {
       // Answers made offline go first (bounded): finish must not close the attempt before they are saved.
-      await flushAllAnswersRef.current();
-      // The flush found the attempt deleted: the guest is already on its way to the result, and finish would close
-      // the previous attempt instead.
-      if (isGuest && guestEndedRef.current) {
+      // A pop quiz refuses every answer after Finish: it finishes only once the last answer is saved.
+      if (isPopQuiz) {
+        const isSaved = await flushAllAnswersRef.current(POP_QUIZ_WAIT_MS);
+        // The wait can be long: this tap must not finish a quiz that ended or was restarted (a new attempt) meanwhile.
+        const isSameAttempt = !guestEndedRef.current && examRef.current?.studentExamSessionId === exam?.studentExamSessionId;
+        if (!isSameAttempt || !isSaved) {
+          if (isSameAttempt) {
+            toast.error(t("pop_quiz_answer_not_saved"));
+            settleQuietRefusalRef.current();
+          }
+          setLoadingWithoutOverlay(false);
+          return;
+        }
+      } else {
+        await flushAllAnswersRef.current();
+        // The flush found the attempt deleted: the guest is already on its way to the result, and finish would close
+        // the previous attempt instead.
+        if (isGuest && guestEndedRef.current) {
+          setLoadingWithoutOverlay(false);
+          return;
+        }
+      }
+      // Restarted during the wait.
+      if (isRejoiningRef.current()) {
         setLoadingWithoutOverlay(false);
         return;
       }
-      await finishExam(examCode, guest);
+      await (isPopQuiz ? finishExam(examCode, guest, { timeout: POP_QUIZ_WAIT_MS }) : finishExam(examCode, guest));
+      isFinished = true;
       // A removal reported while finish was on its way: the exam already ended on the screen, no second success path.
       if (isGuest && guestEndedRef.current) {
         setLoadingWithoutOverlay(false);
@@ -570,7 +651,13 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
         studentExamSessionId: exam?.studentExamSessionId
       })
       toast.error(getErrorMessage(t, error));
+      // Last: only the newest message stays on the screen, and the open exam shows that Finish failed.
+      settleQuietRefusalRef.current();
       setEndExam(false);
+    } finally {
+      isFinishingRef.current = false;
+      // After the message of Finish: only the newest one stays on the screen, also when the result takes its place.
+      showFinishRefusalRef.current(!isFinished);
     }
     handleCloseFinishConfirmDialog()
     setLoadingWithoutOverlay(false);
@@ -719,6 +806,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     const codeToRestart = exam?.code || examCode || '';
     // Restart is student-only (the guest token gets 403).
     if (!codeToRestart || isGuest) return;
+    isTerminatingRef.current = false;
 
     setLoading(true);
     const nowTime = getServerNow();
@@ -774,33 +862,81 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     );
   };
 
+  const restartEventCount = useRef(0);
+  const restartOverlayRef = useRef(0);
   const handleTeacherRestartExam = async (data: any) => {
     if (!data) return;
+    const isStillOnExam = trackVisit();
+    const eventNumber = ++restartEventCount.current;
 
     const item = JSON.parse(data);
+    isTerminatingRef.current = false;
+    // Now: an answer waiting or tapped during the join would go into the new attempt.
+    setRejoining(true);
+    // The overlay blocks taps meanwhile; only the newest restart event (or leaving the screen) turns it off.
+    // Not while the screen is away: it would cover another screen.
+    if (isStillOnExam()) {
+      restartOverlayRef.current = eventNumber;
+      setLoading(true);
+    }
     try {
-      await apiJoinExam(item?.code, true);
-    } catch (error) {
-      if (isCodeClosedError(error)) {
+      await handleClearStorage();
+      // Left meanwhile, or restarted once more: that visit or event loads the exam itself.
+      const isOutdated = () => !isStillOnExam() || eventNumber !== restartEventCount.current;
+      const join = () => apiJoinExam(item?.code, true, { timeout: REJOIN_TIMEOUT_MS });
+      try {
+        try {
+          await join();
+        } catch (error) {
+          if (isOutdated()) return;
+          // A closed code or another refusal stays the same. Joining twice is harmless: the server keeps the first one's attempt.
+          if (isCodeClosedError(error) || isPermanentRefusal(getHttpStatus(error))) throw error;
+          // A timeout waited long enough.
+          if ((error as { code?: string })?.code !== 'ECONNABORTED') await new Promise(resolve => setTimeout(resolve, rejoinDelay()));
+          if (isOutdated()) return;
+          await join();
+        }
+      } catch (error: any) {
+        if (isOutdated()) return;
+        // Not in the new attempt: the old sheet must take no more answers, and opening the exam again joins it.
         await handleClearStorage();
         handleCloseLiveResultDialog();
         // Before the toast: stopping the alarm dismisses whatever toast is showing
         handleStopAlarm();
         exitExam();
+        // No answer from the server: the error's own text is not translated.
+        toast.error(error?.response ? getErrorMessage(t, error) : t("check_network_and_try_again"));
+        return;
       }
-      toast.error(getErrorMessage(t, error));
-      return;
+      if (isOutdated()) return;
+      handleClear()
+      // Not loaded: its own message and the not-found view, with its way back, are shown.
+      if (!(await getQuestionExams(false, isOutdated, ANSWER_REQUEST_TIMEOUT_MS)) || isOutdated()) return;
+      toast.info(t("exam_has_been_restarted"));
+    } finally {
+      if (restartOverlayRef.current === eventNumber) {
+        restartOverlayRef.current = 0;
+        // An outdated load of ours skipped its own reset, and no newer load of this screen runs once this restart ended.
+        setLoading(false);
+        setLoadingWithoutOverlay(false);
+        setIsLoadingQuestions(false);
+      }
     }
-    await handleClearStorage();
-    handleClear()
-    await getQuestionExams();
-    toast.info(t("exam_has_been_restarted"));
   };
 
-  const handleTeacherPauseResumeExam = (data: any) => {
+  const handleTeacherPauseResumeExam = async (data: any) => {
     if (!data || isOwnTimerAttempt()) return;
 
     const item = JSON.parse(data);
+    if (isOutdatedPauseEvent(examRef.current, item)) return;
+    // The server refuses only answers stamped after the pause: send the waiting ones (stamped before it) before the screen changes.
+    if (item.status === ExamStatus.Paused || item.lateStatus === ExamStatus.Paused) {
+      await flushPendingAnswers().catch(() => {});
+      // A resume may have arrived during the flush: the newer event wins.
+      if (isOutdatedPauseEvent(examRef.current, item)) return;
+    }
+    // Now, not at the next render: the next event and handleServerReportedPause compare with it.
+    if (examRef.current) examRef.current = { ...examRef.current, ...item };
     toast.info(t(item.status === ExamStatus.Paused ? "exam_has_been_paused" : "exam_has_been_resumed"));
 
     setExam((state?: ExamSessionResponse) =>
@@ -822,6 +958,12 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
       return () => {
         visitRef.current = 0;
         clearTimeout(endedCheckRetryRef.current);
+        // Left during a join: the overlay must not stay on another screen. (The focus cleanup below resets the question-load flag itself.)
+        if (restartOverlayRef.current) {
+          restartOverlayRef.current = 0;
+          setLoading(false);
+          setLoadingWithoutOverlay(false);
+        }
       };
     }, [examCode])
   );
@@ -840,12 +982,15 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
 
       exitExam();
     } else {
-      if (isEnding || (!byOwnStatus && isOwnTimerAttempt())) return;
+      if (isEnding || isTerminatingRef.current || (!byOwnStatus && isOwnTimerAttempt())) return;
+      isTerminatingRef.current = true;
       handleStopAlarm()
+      // The last answers must reach the server before the result is read.
+      await flushPendingAnswers().catch(() => {});
 
       try {
         setLoading(true);
-        const res = await getQuestionExam(examCode);
+        const res = await getQuestionExam(examCode, { timeout: ANSWER_REQUEST_TIMEOUT_MS });
         if (!isStillOnExam()) return;
         const examData = res.data?.data;
         if (examData) {
@@ -880,6 +1025,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
       } catch (error) {
         console.error("Sync exam failed", error);
       } finally {
+        // isTerminatingRef stays set: the attempt ended once; a restart or another exam resets it.
         setLoading(false);
         if (isStillOnExam()) {
           getCheckStatus();
@@ -920,6 +1066,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
   };
 
   const handleExamLastAnswerTime = (answerTime: string) => {
+    confirmedAnswersRef.current += 1;
     setExam((state?: ExamSessionResponse) => {
       if (!state) return undefined;
       return { ...state, lastAnswerTime: answerTime };
@@ -935,8 +1082,10 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     if (pauseSyncRef.current || !current || current.status === ExamStatus.Paused) return;
     pauseSyncRef.current = true;
     const resumedAtBefore = current.lastResumedAt;
+    const codeBefore = examCode;
     try {
       const server: ExamSessionResponse | undefined = (await getQuestionExam(examCode)).data?.data;
+      if (isScreenLeftRef.current() || examCodeRef.current !== codeBefore) return;
       if (server?.status !== ExamStatus.Paused || examRef.current?.lastResumedAt !== resumedAtBefore) return;
       setExam(state => applyServerPause(state, server, resumedAtBefore));
       toast.info(t("exam_has_been_paused"));
@@ -957,7 +1106,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     onGuestExamEnded?.();
   };
 
-  const { updateQuestionAnswer, updateQuestionStar, updateQuestionConfidence, handleResetExamSolving, handleClearStorage, flushPendingAnswers, flushAllAnswers } = useExamSolving({
+  const { recoverKey, setRejoining, isRejoining, hasPendingAnswers, updateQuestionAnswer, updateQuestionStar, updateQuestionConfidence, handleResetExamSolving, handleClearStorage, flushPendingAnswers, flushAllAnswers, settleQuietRefusal, showFinishRefusal, serverTimeLock, setScreenLeft, isScreenLeft } = useExamSolving({
     examId: exam?.id,
     exam,
     examCode: examCode,
@@ -973,9 +1122,91 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     guestBackupScope: guest?.backupScope,
     guestAcademy: guest ? { domain: guest.domain, isLearningSpace: guest.isLearningSpace } : undefined,
     onExamPaused: handleServerReportedPause,
-    onAttemptRemoved: handleGuestAttemptRemoved
+    onAttemptRemoved: handleGuestAttemptRemoved,
+    onQuestionsChanged: () => reloadQuestionsQuietly(),
+    // The refusal toast already tells the student: the reload itself says nothing.
+    onAnswersRefused: () => reloadQuestionsQuietly(false),
+    // The unsent answers are the refused sheet itself: they go back onto the new list, which the screen then resends.
+    reloadKeepingAnswers: keep => reloadQuestionsOnce(false, keep)
   });
   flushAllAnswersRef.current = flushAllAnswers;
+  settleQuietRefusalRef.current = settleQuietRefusal;
+  showFinishRefusalRef.current = showFinishRefusal;
+  recoverKeyRef.current = recoverKey;
+  isScreenLeftRef.current = isScreenLeft;
+  isRejoiningRef.current = isRejoining;
+  // The focus cleanup was made at an earlier render: it flushes with the newest send functions.
+  const flushPendingRef = useRef(flushPendingAnswers);
+  flushPendingRef.current = flushPendingAnswers;
+
+  // The teacher changed the questions while the student answers: take the new list without the loading flags,
+  // and never leave the exam on an error (answers stay on screen). The end of the attempt is left to the existing end handling.
+  const quietReloadRef = useRef(false);
+  const rerunReloadRef = useRef(false);
+  // Whether the rerun announces the new list (a teacher change asked for it).
+  const rerunAnnounceRef = useRef(false);
+  // Counts the answers the server confirmed: one confirmed while a list is on its way makes that list stale.
+  const confirmedAnswersRef = useRef(0);
+  // keep: the list shown is keep(new list), the refused sheet's answers put back on it; that sheet is the pending
+  // answer, so it does not hold the reload back (keep returns nothing when a newer answer exists). Resolves true when the
+  // list was put on the screen.
+  const reloadQuestionsOnce = async (announce: boolean, keep?: (questions: Question[]) => Question[] | undefined): Promise<boolean> => {
+    const confirmedBefore = confirmedAnswersRef.current;
+    const codeBefore = examCode;
+    try {
+      // Later reloads wait for this one, so it must end.
+      const server = (await getQuestionExam(examCode, { timeout: ANSWER_REQUEST_TIMEOUT_MS })).data?.data;
+      // The screen was left, or shows another exam, while the list was on its way.
+      if (isScreenLeftRef.current() || examCodeRef.current !== codeBefore) return false;
+      const isCompleted = server?.isLate ? server?.lateStatus === ExamStatus.Completed : server?.status === ExamStatus.Completed;
+      const groups: QuestionGroupResponse[] = server?.questionGroups || [];
+      if (!server || isCompleted || !groups.length) return false;
+      // An answer made meanwhile is newer than this list: the next answer response asks again.
+      if (!keep && hasPendingAnswers(server.lastAnswerTime)) return false;
+      if (confirmedAnswersRef.current !== confirmedBefore) return false;
+      // No time guard: after a send of only deleted questions the server keeps its older LastAnswerTime, so the local
+      // time may be newer with nothing waiting. A newer answer is already covered by the two checks above.
+      const reloaded = mapQuestionGroups(groups);
+      // keep gives nothing when the refused sheet is no longer the newest answer: that newer one reloads itself.
+      const shown = keep ? keep(reloaded) : reloaded;
+      if (!shown) return false;
+      setQuestionList(shown);
+      setQuestionListMapped(groups);
+      setExam((state?: ExamSessionResponse) => state ? {
+        ...state,
+        runningTime: server.runningTime,
+        totalAnsweredTime: server.totalAnsweredTime,
+        totalPausedTime: server.totalPausedTime,
+        lastAnswerTime: server.lastAnswerTime,
+        rowVersion: server.rowVersion || state.rowVersion
+      } : state);
+      if (announce) toast.info(t("exam_questions_updated"));
+      return true;
+    } catch {
+      // Unknown state: the screen keeps what it has; the next answer response asks again.
+      return false;
+    }
+  };
+  const reloadQuestionsQuietly = async (announce = true) => {
+    // A change reported during a reload: one more reload follows it.
+    if (quietReloadRef.current) {
+      rerunReloadRef.current = true;
+      rerunAnnounceRef.current = rerunAnnounceRef.current || announce;
+      return;
+    }
+    quietReloadRef.current = true;
+    try {
+      let announcesThisRun = announce;
+      do {
+        rerunReloadRef.current = false;
+        rerunAnnounceRef.current = false;
+        await reloadQuestionsOnce(announcesThisRun);
+        announcesThisRun = rerunAnnounceRef.current;
+      } while (rerunReloadRef.current);
+    } finally {
+      quietReloadRef.current = false;
+    }
+  };
 
   // Guest: once the attempt is over, send what is pending and show the guest result (once).
   useEffect(() => {
@@ -1047,7 +1278,8 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
       // An ended guest session (token revoked/expired) is moved to the code screen without asking.
       if (allowLeaveRef.current || (isGuest && !getGuestSession())) return;
 
-      if (isLoadingQuestions) {
+      // Leaving sets the loading flag too: it must not hold the app back then.
+      if (isLoadingQuestions && visitRef.current) {
         e.preventDefault();
         return;
       }
@@ -1075,12 +1307,15 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     return unsubscribe;
   }, [navigation, exam?.status, isLoadingQuestions, t, flushPendingAnswers, isGuest]);
 
-  useEffect(() => {
-    if (!isLoadingQuestions) return;
-    const onBackPress = () => true;
-    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
-    return () => sub.remove();
-  }, [isLoadingQuestions]);
+  // Only while this screen is shown: the tab stays mounted, with the loading flag set.
+  useFocusEffect(
+    useCallback(() => {
+      if (!isLoadingQuestions) return;
+      const onBackPress = () => true;
+      const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+      return () => sub.remove();
+    }, [isLoadingQuestions])
+  );
 
   const cleanupPusher = () => {
     if (!academyDomain || !userId || !pusher) return
@@ -1115,6 +1350,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
 
   useFocusEffect(
     useCallback(() => {
+      setScreenLeft(false);
       if (!examCode || (isGuest ? !getGuestSession() : !academyDomain || !userId)) return;
       getQuestionExams();
       handleGetInfoExam();
@@ -1126,6 +1362,11 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
       })
 
       return () => {
+        // Leaving the screen: a response still on its way must not act on the next screen; the answers waiting for
+        // their paced send (of every exam) go now, before the reset drops their timer.
+        setScreenLeft(true)
+        loadCountRef.current += 1
+        flushPendingRef.current().catch(() => {})
         handleClear()
       };
     }, [examCode, academyDomain, userId, reqTime, canLoadExam])
@@ -1206,6 +1447,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
   const page = questionList.length
 
   return {
+    serverTimeLock,
     t,
     page,
     isGuest,

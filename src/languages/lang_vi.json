@@ -649,6 +649,9 @@
   "update_the_textbook_successfully": "Cập nhật sách giáo khoa thành công",
   "create_the_textbook_successfully": "Tạo sách giáo khoa thành công",
   "finish_exam_successful": "Hoàn thành kỳ thi thành công",
+  "pop_quiz_answer_not_saved": "Câu trả lời cuối chưa được lưu. Hãy kiểm tra mạng rồi bấm Kết thúc thi lại.",
+  "answer_needs_connection": "Mất kết nối. Kiểm tra mạng để làm bài tiếp.",
+  "answer_unlocks_when_online": "Có mạng lại thì bài tự mở. Hoặc bấm Thử lại.",
   "cancel_exam_successful": "Hủy kỳ thi thành công",
   "cancel_exam": "Hủy kỳ thi",
   "you_has_been_kicked_out": "Bạn đã bị đuổi ra",
@@ -1464,6 +1467,7 @@
   "show_remaining_time": "Hiển thị thời gian còn lại",
   "time_effect": "Hiệu ứng thời gian",
   "exam_has_been_restarted": "Bài thi đã được bắt đầu lại",
+  "exam_questions_updated": "Giáo viên vừa cập nhật đề. Đề đã được tải lại.",
   "textbook_has_been_restarted": "Giáo trình đã được bắt đầu lại",
   "exam_has_been_paused": "Bài thi đã bị tạm dừng",
   "exam_has_been_resumed": "Bài thi đã được tiếp tục",
@@ -3040,5 +3044,9 @@
   "confidence_score": "Điểm tự tin",
   "confidence_score_desc": "Tỷ lệ trả lời đúng trong các câu đã tự tin",
   "total_confidence_score_desc": "Điểm tổng hợp xét theo tỷ lệ chọn tự tin và điểm tự tin",
-  "confidence_score_unit": " điểm"
+  "confidence_score_unit": " điểm",
+  "fill_or_delete_empty_box": "Hãy điền hoặc xóa ô trả lời còn trống.",
+  "answer_not_saved_reloaded": "Chưa lưu được: bài đã thay đổi ở nơi khác. Đã tải lại, hãy thử lại.",
+  "answer_not_accepted": "Chưa lưu được: máy chủ không nhận đáp án này.",
+  "answer_after_exam_end": "Chưa lưu được: bài thi đã kết thúc."
 }

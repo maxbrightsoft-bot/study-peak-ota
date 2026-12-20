@@ -35,6 +35,7 @@ import useServerTime from "@/hooks/useServerTime";
 import { useKeepAwake } from 'expo-keep-awake';
 import { useActivityTracking } from "@/hooks/useActivityTracking";
 import { triggerOfflineSync } from '@/services/offlineSync';
+import { ANSWER_REQUEST_TIMEOUT_MS } from '@/utils/helpers/answerSendPolicy';
 
 type Props = {
   handleOpenDrawer?: () => void;
@@ -329,18 +330,35 @@ const useTextbook = ({
     };
   }, [currentQuestionId, questionList.length, onScrollToIndex]);
 
-  const getQuestionsTextbook = async (showErrorMessage: boolean = false, overrideStartPage?: number) => {
-    if (!textbookId) return;
+  const loadedTextbookIdRef = useRef<number | undefined>(undefined);
+  // The screen is a tab that stays mounted: undefined while away.
+  const openTextbookRef = useRef<typeof textbookId>(undefined);
+  // Only the newest load is shown; leaving makes every load old.
+  const loadCountRef = useRef(0);
+  // quiet: a reload while the student answers (an answer was refused, or a choice dropped). The pause state and the
+  // question are kept, and an error leaves the current sheet on screen instead of the not-found view.
+  // Resolves true when the questions are loaded.
+  const getQuestionsTextbook = async (showErrorMessage: boolean = false, overrideStartPage?: number, quiet: boolean = false): Promise<boolean> => {
+    // A reload asked by a send that ended after the student left, or opened another textbook.
+    if (!textbookId || (quiet && openTextbookRef.current !== textbookId)) return false;
+    const load = ++loadCountRef.current;
+    const isNewest = () => load === loadCountRef.current;
 
     setNotFoundTextbook(false);
     setLoadingWithoutOverlay(true);
     setIsLoadingQuestions(true);
-    setStartTime(undefined);
-    resetPause();
+    if (!quiet) {
+      setStartTime(undefined);
+      resetPause();
+    }
     const nowTime = getServerNow();
 
     try {
-      const res = await getQuestionsTextbookApi(Number(textbookId));
+      // The quiet one keeps the answers waiting and the screen locked, so it must end.
+      const res = await (quiet
+        ? getQuestionsTextbookApi(Number(textbookId), { timeout: ANSWER_REQUEST_TIMEOUT_MS })
+        : getQuestionsTextbookApi(Number(textbookId)));
+      if (!isNewest()) return false;
       const data = res.data?.data;
 
       const responseTextbook: SimplePreparedTextbookResponse = {
@@ -365,6 +383,10 @@ const useTextbook = ({
         timestamp: nowTime
       };
 
+      // Same textbook loaded again (its id does not change, so the solving hook's own reset does not run): its timing
+      // refs must start again from the server's lastAnswerTime / totalAnswerTime.
+      if (loadedTextbookIdRef.current === responseTextbook.id) handleResetTextbookSolving();
+      loadedTextbookIdRef.current = responseTextbook.id;
       setTextbook(responseTextbook);
       setStartTime(moment(getServerNow()));
 
@@ -386,6 +408,7 @@ const useTextbook = ({
 
       const targetStartPage = overrideStartPage || restartTextbookData?.startPage;
       const isRestarting = isJustRestartedRef.current || !!targetStartPage || !!restart;
+      const goTo = (id: number) => setCurrentQuestionId(current => (quiet && questions.some((q: PreparedQuestionResponse) => q.id === current) ? current : id));
       const targetPageNum = targetStartPage || (page ? Number(page) : (isRestarting ? 1 : 0));
       if (targetPageNum > 0) {
         const targetId = findTargetQuestionForPageRange(
@@ -396,17 +419,19 @@ const useTextbook = ({
           redirectTopPage || isRestarting
         );
         if (targetId) {
-          setCurrentQuestionId(targetId);
+          goTo(targetId);
         } else if (questions.length > 0) {
-          setCurrentQuestionId(questions[0].id);
+          goTo(questions[0].id);
         }
       } else if (questions.length > 0) {
-        setCurrentQuestionId(questions[0].id);
+        goTo(questions[0].id);
       }
+      return true;
     } catch (err) {
+      if (!isNewest()) return false;
       (firstLoadRef.current || showErrorMessage) &&
         toast.error(getErrorMessage(t, err));
-      setNotFoundTextbook(true);
+      if (!quiet) setNotFoundTextbook(true);
       trackError(err, {
         resourceType: ActivityResource.Textbook,
         triggeredAt: new Date(nowTime).toISOString(),
@@ -416,16 +441,19 @@ const useTextbook = ({
           studentTextbookId: String(textbook?.studentTextbookId || ''),
         }
       });
+      return false;
     } finally {
-      setLoadingWithoutOverlay(false);
-      setIsLoadingQuestions(false);
-      if (!page && !restartTextbookData?.startPage) {
-        scrollViewRef.current?.scrollToOffset({
-          offset: 0,
-          animated: true
-        });
+      if (isNewest()) {
+        setLoadingWithoutOverlay(false);
+        setIsLoadingQuestions(false);
+        if (!quiet && !page && !restartTextbookData?.startPage) {
+          scrollViewRef.current?.scrollToOffset({
+            offset: 0,
+            animated: true
+          });
+        }
+        if (firstLoadRef.current) firstLoadRef.current = false;
       }
-      if (firstLoadRef.current) firstLoadRef.current = false;
     }
   };
 
@@ -513,7 +541,7 @@ const useTextbook = ({
     totalLocalPausedMs
   });
 
-  const { updateQuestionAnswer, updateQuestionStar, updateQuestionConfidence, recoverAnswers, handleResetTextbookSolving, handleClearStorage } =
+  const { updateQuestionAnswer, updateQuestionStar, updateQuestionConfidence, recoverAnswers, handleResetTextbookSolving, handleClearStorage, serverTimeLock } =
     useTextbookSolving({
       startTime,
       textbook: textbook,
@@ -524,7 +552,8 @@ const useTextbook = ({
       handleNextQuestion,
       totalLocalPausedMs,
       isMockTimeOut,
-      isPaused: textbook?.isMock ? textbook?.status === ExamStatus.Paused : isLocalPaused
+      isPaused: textbook?.isMock ? textbook?.status === ExamStatus.Paused : isLocalPaused,
+      reloadQuestions: () => getQuestionsTextbook(false, undefined, true)
     });
 
   const questionPage = questionGroupList.length;
@@ -787,6 +816,7 @@ const useTextbook = ({
   useFocusEffect(
     useCallback(() => {
       if (!textbookId) return;
+      openTextbookRef.current = textbookId;
       isJustRestartedRef.current = false;
       const nowTime = getServerNow();
 
@@ -807,6 +837,8 @@ const useTextbook = ({
         }
       })
       return () => {
+        openTextbookRef.current = undefined;
+        loadCountRef.current += 1;
         clearData()
       }
     }, [textbookId, restart, reqTime, page])
@@ -931,7 +963,8 @@ const useTextbook = ({
 
   useEffect(() => {
     const unsubscribe = navigation.addListener('beforeRemove', (e) => {
-      if (isLoadingQuestions) {
+      // Leaving sets the loading flag too: it must not hold the app back then.
+      if (isLoadingQuestions && openTextbookRef.current) {
         e.preventDefault();
         return;
       }
@@ -957,12 +990,15 @@ const useTextbook = ({
     return unsubscribe;
   }, [navigation, textbook?.status, isLoadingQuestions, t]);
 
-  useEffect(() => {
-    if (!isLoadingQuestions) return;
-    const onBackPress = () => true;
-    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
-    return () => sub.remove();
-  }, [isLoadingQuestions]);
+  // Only while this screen is shown: the tab stays mounted, with the loading flag set.
+  useFocusEffect(
+    useCallback(() => {
+      if (!isLoadingQuestions) return;
+      const onBackPress = () => true;
+      const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+      return () => sub.remove();
+    }, [isLoadingQuestions])
+  );
 
   const navigateToPageRange = useCallback(
     (pageNum: number) => {
@@ -986,6 +1022,7 @@ const useTextbook = ({
   );
 
   return {
+    serverTimeLock,
     t,
     isLoadingWithoutOverlay,
     currentQuestionId,

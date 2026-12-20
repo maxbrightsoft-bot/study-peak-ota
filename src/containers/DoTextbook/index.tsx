@@ -3,6 +3,7 @@ import { View, Text, Platform, KeyboardAvoidingView, TouchableOpacity, FlatList,
 import { palette } from '@/theme'
 import { ScaledSheet } from 'react-native-size-matters'
 import NotFoundExam from '@/components/NotFoundExam'
+import ServerTimeLockBanner from '@/components/ServerTimeLockBanner'
 import useTextbook from './hooks/useTextbook'
 import { ScrollType } from './config/types'
 import TextbookQuestionGroup from './components/TextbookQuestionGroup'
@@ -109,7 +110,8 @@ const DoTextbook = ({ textbookId, page, reqTime, restart, questionId, redirectTo
     showResumeDialog,
     handleInteractionWhilePaused,
     handleConfirmResume,
-    handleCancelResume
+    handleCancelResume,
+    serverTimeLock
   } = useTextbook({
     textbookId,
     page,
@@ -277,6 +279,7 @@ const DoTextbook = ({ textbookId, page, reqTime, restart, questionId, redirectTo
             />
           </View>
         </View>
+        <ServerTimeLockBanner {...serverTimeLock} />
 
         {questionStarList.length > 0 && (
           <View

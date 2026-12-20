@@ -17,7 +17,7 @@ type Props = {
   questionList: PreparedQuestionResponse[]
   updateQuestionAnswer: ({ questionId, textualAnswers, answer }: TextbookQuestion) => void
   updateQuestionStar: (questionId: number, isStar: boolean) => void
-  updateQuestionConfidence?: (questionId: number, confidence?: ConfidenceLevel) => void
+  updateQuestionConfidence?: (questionId: number, confidence?: ConfidenceLevel) => void | Promise<void>
   scrollToQuestion: (type: ScrollType) => void
   onFishedExam: () => void
   currentQuestion: PreparedQuestionResponse

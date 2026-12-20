@@ -25,6 +25,8 @@ interface Props {
 }
 
 const ONE_SECOND = 1000;
+// At zero, only a correction of the clock larger than this (seconds) starts the countdown again.
+const MIN_TIME_BACK = 2;
 
 const useCountDownTimer = (props: Props) => {
     const {
@@ -44,7 +46,7 @@ const useCountDownTimer = (props: Props) => {
         onFinish,
     } = props;
 
-    const { getServerNow, synced, syncAttempted } = useServerTime();
+    const { getServerNow, synced, syncAttempted, isClockUnsure, resync } = useServerTime();
     const [remainTime, setRemainTime] = useState<number>();
     const countdownTimeoutRef = useRef<number | null>(null);
     const isFinishedRef = useRef(false);
@@ -96,14 +98,17 @@ const useCountDownTimer = (props: Props) => {
         const pauseTime = lastPausedAt ?? lastPausedTime;
         const resumeTime = lastResumedAt ?? lastResumedTime;
 
+        let isActive = true;
+        let isTimeChecked = false;
+
         const tick = () => {
-            if (isFinishedRef.current || !isRunning) return;
+            if (!isActive || !isRunning) return;
 
             const isValidPauseTime = isValidTime(pauseTime);
             const isValidResumeTime = isValidTime(resumeTime);
 
             const isCurrentlyPaused = isValidResumeTime
-                ? moment(pauseTime).isAfter(moment(resumeTime))
+                ? moment.utc(pauseTime).isAfter(moment.utc(resumeTime))
                 : isValidPauseTime;
 
             const pausedTimeDuringCurrentPause = isCurrentlyPaused
@@ -116,15 +121,27 @@ const useCountDownTimer = (props: Props) => {
 
             const remain = duration - Math.floor(elapsed / 1000);
 
-            if (remain <= 0) {
-                isFinishedRef.current = true;
+            if (remain <= (isFinishedRef.current ? MIN_TIME_BACK : 0)) {
                 setRemainTime(0);
-                if (!isCheckStatusRef.current) {
-                    onFinish();
+                if (isCheckStatusRef.current) {
+                    // The status check decides about the end. Keep looking: the clock may have been ahead.
+                    isFinishedRef.current = true;
+                    countdownTimeoutRef.current = window.setTimeout(tick, ONE_SECOND);
+                    return;
                 }
+                if (isFinishedRef.current) return;
+                // A guest exam ends on this clock alone: confirm the time first when the device clock jumped.
+                if (isClockUnsure() && !isTimeChecked) {
+                    isTimeChecked = true;
+                    resync().catch(() => undefined).then(tick);
+                    return;
+                }
+                isFinishedRef.current = true;
+                onFinish();
                 return;
             }
 
+            isFinishedRef.current = false;
             setRemainTime(remain);
             countdownTimeoutRef.current = window.setTimeout(tick, ONE_SECOND);
         };
@@ -132,6 +149,7 @@ const useCountDownTimer = (props: Props) => {
         tick();
 
         return () => {
+            isActive = false;
             isTickingRef.current = false;
             if (countdownTimeoutRef.current) {
                 clearTimeout(countdownTimeoutRef.current);
@@ -153,6 +171,8 @@ const useCountDownTimer = (props: Props) => {
         onFinish,
         isFocused,
         appState,
+        isClockUnsure,
+        resync,
     ]);
 
     useEffect(() => {

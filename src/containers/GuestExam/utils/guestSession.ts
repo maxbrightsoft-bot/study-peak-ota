@@ -61,12 +61,20 @@ export const guestBackupKeys = (session: Pick<GuestSession, 'code' | 'backupScop
 }
 
 let currentSession: GuestSession | undefined
+// Set by useServerTime while it is mounted: syncs the server clock, which needs a tenant (here the guest's academy).
+let sessionSavedListener: (() => void) | undefined
 
 export const getGuestSession = (): GuestSession | undefined => currentSession
+
+/** Called after every saved guest session (one listener; undefined removes it). Kept here to avoid an import cycle. */
+export const onGuestSessionSaved = (listener: (() => void) | undefined): void => {
+  sessionSavedListener = listener
+}
 
 /** Memory only (except the offline revoke queue, see GuestSession). After an app kill the resume pointer + `POST resume` issue a new one. */
 export const setGuestSession = (session: GuestSession): void => {
   currentSession = session
+  sessionSavedListener?.()
 }
 
 /** Notes the live session's attempt. `token`: the session it was loaded for, so a late response never marks a newer attempt. */

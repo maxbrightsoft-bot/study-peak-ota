@@ -1,4 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { AnswerSheet, EarlierSheet, sheetBefore } from './answerBackupHistory'
+import { pickLateAnswers } from './lateAnswers'
 
 /**
  * Local exam answer backups (`rc.`/`grc.` keys) and the rules for when they may go (offline-answer-durability
@@ -24,6 +26,10 @@ export type StoredAnswerBackup = {
   lastAnswerTime?: number
   runningTime?: number
   questions?: unknown[]
+  /** Textbook: ids of the questions the student answered themselves since the last confirmed send (study time is counted for these). */
+  activeQuestionIds?: number[]
+  /** What the unsent taps changed (answerBackupHistory). */
+  earlier?: EarlierSheet[]
   /** The server refused this content for good: no more retries, kept until the 30-day sweep. */
   rejected?: boolean
   /** Guest backups: what late-answers needs to deliver them without a token. */
@@ -96,6 +102,51 @@ export const backupAfterSend = (
   return outcome === 'delivered' ? 'remove' : 'mark-rejected'
 }
 
+/** The ids answered by the student so far in the unsent backup, plus this tap's question (no duplicates). */
+export const addActiveQuestion = (previous: number[] | undefined, questionId?: number): number[] | undefined => {
+  if (questionId === undefined) return previous
+  return previous?.includes(questionId) ? previous : [...(previous ?? []), questionId]
+}
+
+const keyLocks = new Map<string, Promise<unknown>>()
+
+/** Runs `fn` after every earlier call for the same key finished: read-modify-write of one backup never interleaves. Never rejects the queue. */
+export const withBackupKeyLock = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+  const run = (keyLocks.get(key) ?? Promise.resolve()).then(fn, fn)
+  const tail = run.catch(() => undefined)
+  keyLocks.set(key, tail)
+  tail.then(() => {
+    if (keyLocks.get(key) === tail) keyLocks.delete(key)
+  })
+  return run
+}
+
+/**
+ * After a confirmed send of the content stamped `sentLastAnswerTime`: a NEWER backup (written while the send was in
+ * flight) must not keep the ids that send delivered, or a later restore would mark them active again. `keep`: ids
+ * tapped again after the send began. The sent backup itself is removed by settleBackup. Never throws.
+ */
+export const dropDeliveredActiveQuestions = async (
+  key: string,
+  sentLastAnswerTime: number | undefined,
+  delivered: number[],
+  keep: number[] = []
+): Promise<void> => {
+  if (!delivered.length) return
+  try {
+    // Under the key lock the screen's own write cannot land between this read and write; only activeQuestionIds changes.
+    await withBackupKeyLock(key, async () => {
+      const stored = parseBackup(await AsyncStorage.getItem(key))
+      if (!stored?.activeQuestionIds || stored.lastAnswerTime === sentLastAnswerTime) return
+      const remaining = stored.activeQuestionIds.filter(id => !delivered.includes(id) || keep.includes(id))
+      if (remaining.length === stored.activeQuestionIds.length) return
+      await AsyncStorage.setItem(key, JSON.stringify({ ...stored, activeQuestionIds: remaining }))
+    })
+  } catch {
+    // Worst case a delivered id is marked active once more by a later restore.
+  }
+}
+
 export const parseBackup = (raw: string | null | undefined): StoredAnswerBackup | null => {
   if (!raw) return null
   try {
@@ -106,24 +157,60 @@ export const parseBackup = (raw: string | null | undefined): StoredAnswerBackup 
   }
 }
 
-/** Applies backupAfterSend to the stored backup. `rollbackKey` goes with a removed backup. Never throws. */
+/**
+ * The server refuses a running time below the sum of the durations. Each answered question counts at least 1 s, so after
+ * quick taps the sum is more than the time that ran.
+ */
+export const validRunningTime = (runningTime: number | undefined, questions: readonly { duration?: number }[] | undefined): number =>
+  Math.max(
+    runningTime || 0,
+    (questions ?? []).reduce((sum, question) => sum + Math.max(0, Math.round(question.duration || 0)), 0)
+  )
+
+/** The last sheet made before the end. */
+const inTimeSheet = (stored: StoredAnswerBackup, examEndTime: number): AnswerSheet | undefined => {
+  const sheet = sheetBefore(stored as AnswerSheet, examEndTime)
+  if (!sheet) return undefined
+  return { ...sheet, runningTime: validRunningTime(sheet.runningTime, sheet.questions) }
+}
+
+/**
+ * Applies backupAfterSend to the stored backup. `rollbackKey` goes with a removed backup. Never throws.
+ * `examEndTime` (getExamEndTime of the refusal): the refused backup gives way to its last sheet made before the end;
+ * resolves true then, and the caller sends again. `earlier`: the refused backup's history when it did not fit in storage.
+ * `onLateAnswers`: the answers that sheet does not have.
+ * Takes the key lock, so a newer sheet written meanwhile is never removed: do not call it inside withBackupKeyLock.
+ */
 export const settleBackup = async (
   key: string,
   sentLastAnswerTime: number | undefined,
   outcome: AnswerOutcome,
-  rollbackKey?: string
-): Promise<void> => {
+  rollbackKey?: string,
+  examEndTime?: number,
+  earlier?: EarlierSheet[],
+  onLateAnswers?: (late: ReturnType<typeof pickLateAnswers>) => void
+): Promise<boolean> => {
   try {
-    const stored = parseBackup(await AsyncStorage.getItem(key))
-    const action = backupAfterSend(stored, sentLastAnswerTime, outcome)
-    if (action === 'remove') {
-      await AsyncStorage.multiRemove(rollbackKey ? [key, rollbackKey] : [key])
-    } else if (action === 'mark-rejected' && stored) {
-      await AsyncStorage.setItem(key, JSON.stringify({ ...stored, rejected: true }))
-    }
+    return await withBackupKeyLock(key, async () => {
+      const stored = parseBackup(await AsyncStorage.getItem(key))
+      const action = backupAfterSend(stored, sentLastAnswerTime, outcome)
+      if (action === 'remove') {
+        await AsyncStorage.multiRemove(rollbackKey ? [key, rollbackKey] : [key])
+      } else if (action === 'mark-rejected' && stored) {
+        const inTime = examEndTime === undefined ? undefined : inTimeSheet({ ...stored, earlier: stored.earlier ?? earlier }, examEndTime)
+        if (inTime) {
+          await AsyncStorage.setItem(key, JSON.stringify(inTime))
+          onLateAnswers?.(pickLateAnswers((stored as AnswerSheet).questions ?? [], inTime.questions ?? []))
+          return true
+        }
+        await AsyncStorage.setItem(key, JSON.stringify({ ...stored, earlier: undefined, rejected: true }))
+      }
+      return false
+    })
   } catch {
     // Kept: the next trigger tries again.
   }
+  return false
 }
 
 const hasAnswers = (backup: StoredAnswerBackup | null): backup is StoredAnswerBackup =>
@@ -156,6 +243,16 @@ export const runBackupFlight = (key: string, send: () => Promise<AnswerOutcome>)
   return flight
 }
 
+/**
+ * Loads the exam, and once more when the app delivered its backup while the load was out: the server may have read the
+ * answers before that delivery, and with the backup gone they would look blank. Same rule as the web.
+ */
+export const loadPastDelivery = async <T>(load: () => Promise<T>, hasBackup: () => Promise<boolean>): Promise<T> => {
+  const hadBackup = await hasBackup()
+  const loaded = await load()
+  return hadBackup && !(await hasBackup()) ? load().catch(() => loaded) : loaded
+}
+
 /** Lets the exam screen wait for a background send of its own backup before it sends (no double send). */
 export const waitForBackupFlight = async (key: string): Promise<void> => {
   const existing = inFlight.get(key)
@@ -164,6 +261,26 @@ export const waitForBackupFlight = async (key: string): Promise<void> => {
     await existing
   } catch {
     // Only the wait matters.
+  }
+}
+
+const heldFlights = new WeakSet<Promise<AnswerOutcome>>()
+
+/**
+ * The exam screen's own send of a key counts as its flight: the app flusher shares it instead of sending the same backup
+ * beside it. Waits for a running background send first. Returns the end of the flight: call it when the send is settled.
+ */
+export const holdBackupFlight = async (key: string): Promise<(outcome: AnswerOutcome) => Promise<void>> => {
+  for (let running = inFlight.get(key); running && !heldFlights.has(running); running = inFlight.get(key)) await waitForBackupFlight(key)
+  let end: (outcome: AnswerOutcome) => void = () => {}
+  const flight: Promise<AnswerOutcome> = new Promise<AnswerOutcome>(resolve => { end = resolve }).finally(() => {
+    if (inFlight.get(key) === flight) inFlight.delete(key)
+  })
+  heldFlights.add(flight)
+  inFlight.set(key, flight)
+  return async outcome => {
+    end(outcome)
+    await flight
   }
 }
 

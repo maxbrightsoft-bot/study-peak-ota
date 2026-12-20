@@ -114,7 +114,8 @@ const AnswerContent = ({ t, question, errors, values, disabled, onTextualAnswers
                             key={itemKey}
                             style={[
                               styles.mathInput,
-                              isMultiInput && styles.mathInputCompact
+                              isMultiInput && styles.mathInputCompact,
+                              !!errors.textualAnswers?.[index] && styles.mathInputError
                             ]}
                             value={field?.value || ''}
                             initialValue={field?.value || ''}
@@ -216,6 +217,9 @@ const styles = ScaledSheet.create({
     backgroundColor: '#fff',
     minHeight: '115@ms',
     height: '115@ms'
+  },
+  mathInputError: {
+    borderColor: palette.error.main
   },
   mathInputCompact: {
     minHeight: '92@ms',
