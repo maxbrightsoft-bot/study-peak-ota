@@ -8,6 +8,7 @@ jest.mock('../guestPusher', () => ({ stopGuestPusher: jest.fn(() => Promise.reso
 jest.mock('@/navigators/NavigationHelpers', () => ({ navigationRef: { current: undefined } }))
 jest.mock('@/languages/i18n', () => ({ __esModule: true, default: { t: (key: string) => key } }))
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }))
+jest.mock('@/hooks/useServerTime', () => ({ resyncServerTime: jest.fn(), getServerNow: jest.fn() }))
 jest.mock('../../apiClients', () => ({ endGuestExamApi: jest.fn(() => Promise.resolve()) }))
 
 // Fresh module registry per test: the device key is memoised in a module variable.

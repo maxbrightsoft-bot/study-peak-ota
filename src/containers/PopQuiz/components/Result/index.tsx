@@ -134,7 +134,7 @@ const PopQuizResult = () => {
         <View style={styles.resultsBox}>
           <Text style={styles.resultsTitle}>{t('result_by_question')}</Text>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.resultsList}>
+          <View style={styles.resultsList}>
             {questionsList.map((q: any, idx: number) => {
               const isCorrect = q.isCorrect;
               return (
@@ -157,7 +157,7 @@ const PopQuizResult = () => {
                 </View>
               );
             })}
-          </ScrollView>
+          </View>
         </View>
       </ScrollView>
 
@@ -291,6 +291,8 @@ const styles = ScaledSheet.create({
   },
   resultsList: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    rowGap: '12@ms',
   },
   resultItem: {
     alignItems: 'center',

@@ -5,13 +5,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { ScaledSheet } from 'react-native-size-matters';
 import { Routes } from '@/navigators/RouteName';
 
-import { answerQuestionExam, finishExam } from '@/containers/DoExam/apiClients';
-import { toast } from '@/utils/helpers';
+import { answerRefusedMessage, isInvalidAnswerRequest, toast } from '@/utils/helpers';
 import { ExamStatus, QuestionAnswerType } from '@/utils/enums';
-import { isTextType } from '@/utils/helpers/textbook';
-import { StudentAnswerRequest } from '@/utils/types';
 import MathRichInput from '@/components/Input/MathRichInput';
+import { isBlankTextAnswer } from '@/utils/helpers/html';
 import usePopQuizTake from './hooks/usePopQuizTake';
+import { blocksNextOnBlankBox, hasBlankTextBox, nonBlankTextAnswers, popQuizChoiceMode, removeTextBox } from './popQuizSheet';
 import { navigate } from '@/navigators/NavigationHelpers';
 import { ConfirmDialog } from '@/components/ModalBase/ConfirmDialog';
 import { navigateToPopQuizList } from '../../helpers';
@@ -19,7 +18,6 @@ import { navigateToPopQuizList } from '../../helpers';
 const PopQuizTake = () => {
   const {
     t,
-    setTextAnswers,
     quizId,
     code,
     studentExamSessionId,
@@ -31,16 +29,19 @@ const PopQuizTake = () => {
     textAnswers,
     elapsedTime,
     formatTime,
-    setAnswers,
+    changeSelected,
+    changeTextual,
+    getTextAnswers,
+    sendCurrent,
+    resyncWithServer,
+    finishQuiz,
+    trackVisit,
+    isAway,
     setNextLoading,
     setCurrentQuestionIndex,
     setQuestions,
-    sessionStartTime,
     setSessionStartTime,
-    initialRunningTime,
     setInitialRunningTime,
-    questionStartTime,
-    getServerNow,
     setStudentExamSessionId,
     rowVersion,
     setRowVersion,
@@ -57,6 +58,10 @@ const PopQuizTake = () => {
   } = usePopQuizTake();
 
   const [isOpenConfirmExit, setIsOpenConfirmExit] = useState(false);
+  /** Bumped when a box is removed, so the editors remount with the remaining boxes' content. */
+  const [boxEpoch, setBoxEpoch] = useState(0);
+  /** The question whose blank boxes are marked red: set when Next was refused for a blank box. */
+  const [markedQuestionId, setMarkedQuestionId] = useState<number>();
 
   useEffect(() => {
     const onBackPress = () => {
@@ -89,16 +94,10 @@ const PopQuizTake = () => {
   const currentQuestion = questions[currentQuestionIndex];
   const selectedOptions = answers[currentQuestion.id] || [];
 
-  const isShortAnswer = [
-    QuestionAnswerType.ShortAnswer,
-    QuestionAnswerType.OrderMatters,
-    QuestionAnswerType.OrderDoesNotMatters,
-    QuestionAnswerType.SynonymProcessing,
-  ].includes(currentQuestion?.questionAnswerType);
-
-  const isMultiple =
-    currentQuestion?.questionAnswerType === QuestionAnswerType.MultipleChoice;
-  const isSingleChoice = !isShortAnswer && !isMultiple;
+  const choiceMode = popQuizChoiceMode(currentQuestion?.questionAnswerType);
+  const isShortAnswer = choiceMode === 'text';
+  const isMultiple = choiceMode === 'multiple';
+  const isSingleChoice = choiceMode === 'single';
 
   const optionCount = currentQuestion.answerCount || currentQuestion.numberOfAnswers || 5;
   const options = Array.from({ length: optionCount }, (_, i) => i + 1);
@@ -117,160 +116,110 @@ const PopQuizTake = () => {
     return t('select_one_answer') || 'Chọn 1 đáp án đúng';
   };
 
+  const isPreviewMode = !code && !!quizId;
+
+  const shownTextAnswers: string[] =
+    textAnswers[currentQuestion.id] ||
+    Array.from({ length: currentQuestion.numberOfAnswers || currentQuestion.correctTextualAnswers?.length || 1 }, () => '');
+
   const handleSelectOption = (opt: number) => {
-    setAnswers(prev => {
-      const currentList = prev[currentQuestion.id] || [];
-      if (isMultiple) {
-        if (currentList.includes(opt)) {
-          return { ...prev, [currentQuestion.id]: currentList.filter(o => o !== opt) };
-        } else {
-          if (currentList.length + 1 >= optionCount) {
-            return { ...prev, [currentQuestion.id]: [...currentList.slice(1), opt].sort((a, b) => a - b) };
-          }
-          return { ...prev, [currentQuestion.id]: [...currentList, opt].sort((a, b) => a - b) };
-        }
-      } else {
-        // Single Choice — replace
-        return { ...prev, [currentQuestion.id]: [opt] };
-      }
+    changeSelected(currentQuestion, currentList => {
+      // Single Choice — replace
+      if (!isMultiple) return [opt];
+      if (currentList.includes(opt)) return currentList.filter(o => o !== opt);
+      const kept = currentList.length + 1 >= optionCount ? currentList.slice(1) : currentList;
+      return [...kept, opt].sort((a, b) => a - b);
     });
   };
 
   const handleTextAnswerChange = (text: string, idx: number) => {
-    setTextAnswers(prev => {
-      const currentList = [...(prev[currentQuestion.id] || [''])];
+    changeTextual(currentQuestion, current => {
+      const currentList = [...current];
       currentList[idx] = text;
-      return { ...prev, [currentQuestion.id]: currentList };
+      return currentList;
     });
   };
 
   const handleNext = async () => {
     if (!currentQuestion) return;
 
+    const latestTextAnswers = getTextAnswers(currentQuestion.id) ?? shownTextAnswers;
+    if (blocksNextOnBlankBox(isPreviewMode, isShortAnswer, latestTextAnswers)) {
+      setMarkedQuestionId(currentQuestion.id);
+      toast.error(t('fill_or_delete_empty_box'));
+      return;
+    }
+
     if (code) {
+      const isSameVisit = trackVisit();
+      const isLastQuestion = currentQuestionIndex === questions.length - 1;
       try {
         setNextLoading(true);
-        const now = getServerNow();
-        const currentRunningTime = initialRunningTime + (now - sessionStartTime);
-        const currentQuestionDurationIncrement = now - questionStartTime;
-
-        // Build the questions payload including all questions to satisfy backend validation
-        const questionsPayload = questions.map((q) => {
-          const isQText = isTextType(q.questionAnswerType);
-
-          const isCurrent = q.id === currentQuestion.id;
-          const qSelected = isCurrent
-            ? (isQText ? [] : selectedOptions)
-            : (answers[q.id] || []);
-          const qTextual = isCurrent
-            ? (isQText ? (textAnswers[currentQuestion.id] || []) : [])
-            : (textAnswers[q.id] || []);
-
-          let qDuration = q.duration || 0;
-          let qAnswerTime = q.answerTime ? new Date(q.answerTime).getTime() : 0;
-
-          if (isCurrent) {
-            qDuration += currentQuestionDurationIncrement;
-            qAnswerTime = now;
-          }
-
-          const hasAnswer = isQText
-            ? (qTextual?.some(ans => (ans || '').trim().length > 0) ?? false)
-            : ((qSelected?.length ?? 0) > 0);
-
-          if (!hasAnswer) {
-            qDuration = 0;
-            qAnswerTime = 0;
-          } else {
-            if (qDuration <= 0) {
-              qDuration = 1000;
-            }
-            if (qAnswerTime <= 0) {
-              qAnswerTime = now;
-            }
-          }
-
-          return {
-            questionId: q.id,
-            ...(isQText
-              ? { textualAnswers: qTextual || [] }
-              : { selectedAnswers: qSelected || [] }),
-            duration: Math.round(qDuration),
-            isStar: false,
-            answerTime: qAnswerTime,
-          };
-        });
-
-        const totalAnsweredTime = questionsPayload.reduce((sum, q) => sum + q.duration, 0);
-        const finalRunningTime = Math.max(currentRunningTime, totalAnsweredTime);
-
-        const body: StudentAnswerRequest = {
-          lastAnswerTime: now,
-          runningTime: Math.round(finalRunningTime),
-          questions: questionsPayload,
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-        };
-
-        const res = await answerQuestionExam(code, body);
+        const { res, sheet, isQuizEnded } = await sendCurrent(currentQuestion);
+        if (!isSameVisit()) {
+          // The student tapped Finish, then left. Not after a reopening or a restart: that would finish the new attempt.
+          if (isLastQuestion && !isQuizEnded && res.data?.status !== 0 && isAway())
+            await finishQuiz();
+          return;
+        }
         if (res.data?.data?.rowVersion) {
           setRowVersion(res.data.data.rowVersion);
         }
 
+        if (res.data?.status === 0) {
+          const message = res.data?.message || '';
+          if (isInvalidAnswerRequest(message)) {
+            // The app's saved answers and times are stale: take the server's, keep the screen, the next tap sends again.
+            await resyncWithServer();
+            if (!isSameVisit()) return;
+            toast.error(answerRefusedMessage(t, message));
+            return;
+          }
+          throw new Error(message || 'API Validation Error');
+        }
+
         // Update local questions state with the new durations and answer times so future submissions have correct base values
         setQuestions((prev: any[]) => prev.map(q => {
-          const payloadQ = questionsPayload.find(pq => pq.questionId === q.id);
-          if (payloadQ) {
-            return {
-              ...q,
-              selectedAnswers: (payloadQ as any).selectedAnswers || q.selectedAnswers,
-              textualAnswers: (payloadQ as any).textualAnswers || q.textualAnswers,
-              duration: payloadQ.duration,
-              answerTime: payloadQ.answerTime > 0 ? new Date(payloadQ.answerTime).toISOString() : undefined,
-            };
-          }
-          return q;
+          const sent = sheet.questions.find(item => item.id === q.id);
+          return sent
+            ? { ...q, ...sent, isUnsent: false, answerTime: sent.answerTime > 0 ? new Date(sent.answerTime).toISOString() : undefined }
+            : q;
         }));
 
         // Lock in the new running time
-        setInitialRunningTime(finalRunningTime);
-        setSessionStartTime(now);
+        setInitialRunningTime(sheet.runningTime);
+        setSessionStartTime(sheet.lastAnswerTime);
 
-        if (res.data?.status === 0) {
-          throw new Error(res.data?.message || 'API Validation Error');
-        }
-
-        if (currentQuestionIndex === questions.length - 1) {
-          try {
-            const finishRes = await finishExam(code);
-            const finishedStudentExamSessionId = finishRes.data?.data?.studentExamSessionId
-              || finishRes.data?.studentExamSessionId
-              || studentExamSessionId;
-            if (finishedStudentExamSessionId) {
-              setStudentExamSessionId(finishedStudentExamSessionId);
-            }
-            navigate(Routes.Auth.PopQuizResult, { code, studentExamSessionId: finishedStudentExamSessionId || studentExamSessionId });
-          } catch (finishErr: any) {
-            // If already finished or session expired, still navigate to result
-            console.warn('[PopQuiz] finishExam error (navigating to result anyway):', finishErr?.response?.data || finishErr?.message);
-            navigate(Routes.Auth.PopQuizResult, { code, studentExamSessionId });
+        if (isQuizEnded) {
+          navigate(Routes.Auth.PopQuizResult, { quizId, code, studentExamSessionId, refreshAt: Date.now() });
+        } else if (isLastQuestion) {
+          const finished = await finishQuiz();
+          if (!isSameVisit()) return;
+          // The student stays and can tap Finish again.
+          if (!finished) {
+            toast.error(t('failed_to_save_answer'));
+            return;
           }
+          if (finished.studentExamSessionId) setStudentExamSessionId(finished.studentExamSessionId);
+          navigate(Routes.Auth.PopQuizResult, { code, studentExamSessionId: finished.studentExamSessionId });
         } else {
           setCurrentQuestionIndex(prev => prev + 1);
         }
 
       } catch (err: any) {
+        if (!isSameVisit()) return;
         console.error('Failed to submit answer', err?.response?.data || err);
         const errMsg =
           err?.response?.data?.detail || err?.response?.data?.message || err?.message || t('failed_to_save_answer') || '답변 저장에 실패했습니다';
         
         if (err?.response?.status === 420 || (err?.response?.status === 400 && String(errMsg).toLowerCase().includes('finish'))) {
           // toast.info(t('exam_has_been_finished_by_teacher'));
-          navigate(Routes.Auth.PopQuizResult, { quizId, code, studentExamSessionId });
+          navigate(Routes.Auth.PopQuizResult, { quizId, code, studentExamSessionId, refreshAt: Date.now() });
         } else {
-          toast.error(errMsg);
+          toast.error(err?.code === 'ECONNABORTED' ? t('failed_to_save_answer') : answerRefusedMessage(t, String(errMsg)));
         }
       } finally {
-        setNextLoading(false);
+        if (isSameVisit()) setNextLoading(false);
       }
     } else if (quizId) {
       // Preview mode
@@ -292,10 +241,8 @@ const PopQuizTake = () => {
   const isCreator = !isPopQuizCompleted && quizInfo && 
     (quizInfo.createdById === user?.superId || quizInfo.createdBy?.id === user?.superId || quizInfo.createdBy?.superId === user?.superId);
 
-  const isPreviewMode = !code && !!quizId;
-
   const canProceed = isPreviewMode || (isShortAnswer
-    ? (textAnswers[currentQuestion.id] || []).some(ans => ans.trim().length > 0)
+    ? nonBlankTextAnswers(textAnswers[currentQuestion.id] || []).length > 0
     : selectedOptions.length > 0);
 
   return (
@@ -457,28 +404,43 @@ const PopQuizTake = () => {
           /* ── Normal Solving Mode ── */
           isShortAnswer ? (
             <View style={styles.answersContainer}>
-              {(textAnswers[currentQuestion.id] || Array.from({ length: currentQuestion.numberOfAnswers || currentQuestion.correctTextualAnswers?.length || 1 }, () => '')).map((ans, idx) => (
-                <View key={`${currentQuestion.id}-${idx}`} style={styles.answerItem}>
-                  <Text style={styles.answerLabel}>
-                    {t('answer') || 'Trả lời'} {idx + 1}
-                  </Text>
+              {shownTextAnswers.map((ans, idx) => {
+                const isMarked = markedQuestionId === currentQuestion.id && isBlankTextAnswer(ans);
+                return (
+                <View key={`${currentQuestion.id}-${idx}-${boxEpoch}`} style={styles.answerItem}>
+                  <View style={styles.answerLabelRow}>
+                    <Text style={styles.answerLabel}>
+                      {t('answer') || 'Trả lời'} {idx + 1}
+                    </Text>
+                    {shownTextAnswers.length > 1 && (
+                      <TouchableOpacity
+                        onPress={() => {
+                          changeTextual(currentQuestion, currentList => removeTextBox(currentList, idx));
+                          setBoxEpoch(prev => prev + 1);
+                        }}
+                        hitSlop={8}
+                      >
+                        <Ionicons name="trash-outline" size={16} color="#EF4444" />
+                      </TouchableOpacity>
+                    )}
+                  </View>
                   <View style={styles.answerInputContainer}>
                     <MathRichInput
-                      key={`math-input-${currentQuestion.id}-${idx}`}
-                      style={styles.mathInput}
+                      key={`math-input-${currentQuestion.id}-${idx}-${boxEpoch}`}
+                      style={[styles.mathInput, isMarked && styles.mathInputError]}
                       initialValue={ans}
                       onChange={(text) => handleTextAnswerChange(text, idx)}
                     />
                   </View>
+                  {isMarked && <Text style={styles.blankBoxText}>{t('fill_or_delete_empty_box')}</Text>}
                 </View>
-              ))}
+                );
+              })}
 
               <TouchableOpacity
-                style={styles.addTextAnswerBtn}
-                onPress={() => setTextAnswers(prev => {
-                  const currentList = prev[currentQuestion.id] || Array.from({ length: currentQuestion.numberOfAnswers || 1 }, () => '');
-                  return { ...prev, [currentQuestion.id]: [...currentList, ''] };
-                })}
+                style={[styles.addTextAnswerBtn, hasBlankTextBox(shownTextAnswers) && { opacity: 0.4 }]}
+                disabled={hasBlankTextBox(shownTextAnswers)}
+                onPress={() => changeTextual(currentQuestion, currentList => [...currentList, ''])}
               >
                 <Ionicons name="add" size={14} color={palette.main[500]} />
                 <Text style={styles.addTextAnswerBtnText}>{t('add_answer_field')}</Text>
@@ -487,10 +449,7 @@ const PopQuizTake = () => {
               {((textAnswers[currentQuestion.id] || []).length > 1 || (!textAnswers[currentQuestion.id] && currentQuestion.numberOfAnswers > 1)) && (
                 <TouchableOpacity
                   style={[styles.addTextAnswerBtn, { borderColor: '#EF4444', marginTop: 8 }]}
-                  onPress={() => setTextAnswers(prev => {
-                    const currentList = prev[currentQuestion.id] || Array.from({ length: currentQuestion.numberOfAnswers || 1 }, () => '');
-                    return { ...prev, [currentQuestion.id]: currentList.slice(0, -1) };
-                  })}
+                  onPress={() => changeTextual(currentQuestion, currentList => currentList.slice(0, -1))}
                 >
                   <Ionicons name="trash-outline" size={14} color="#EF4444" />
                   <Text style={[styles.addTextAnswerBtnText, { color: '#EF4444' }]}>{t('delete')}</Text>
@@ -757,6 +716,7 @@ const styles = ScaledSheet.create({
   checkboxOuterActive: { borderColor: palette.main[500], backgroundColor: palette.main[500] },
   answersContainer: { marginBottom: '16@ms' },
   answerItem: { marginBottom: '20@ms' },
+  answerLabelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   answerLabel: { fontSize: '13@ms', fontWeight: '600', color: '#374151', marginBottom: '8@ms' },
   answerInputContainer: { flexDirection: 'row', alignItems: 'center' },
   mathInput: {
@@ -767,6 +727,8 @@ const styles = ScaledSheet.create({
     backgroundColor: '#FFF',
     minHeight: '100@ms',
   },
+  mathInputError: { borderColor: palette.error.main },
+  blankBoxText: { color: palette.error.main, fontSize: '12@ms', fontWeight: '500', marginTop: '4@ms' },
   footerHint: {
     textAlign: 'center',
     color: palette.grey[400],

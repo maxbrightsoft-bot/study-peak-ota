@@ -1,6 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import {
   BACKUP_MAX_AGE_MS,
+  addActiveQuestion,
+  dropDeliveredActiveQuestions,
+  withBackupKeyLock,
   backupAfterSend,
   classifyAnswerOutcome,
   isBackupKeyActive,
@@ -106,11 +109,74 @@ describe('settleBackup', () => {
     expect(JSON.parse((await AsyncStorage.getItem('grc.AB.x')) || '{}')).toEqual({ lastAnswerTime: 100, questions: [{ id: 1 }], rejected: true })
   })
 
+  it('a rejected backup is stored without its history', async () => {
+    const sheet = (t: number) => ({ lastAnswerTime: t, runningTime: 1, questions: [{ id: 1 }] })
+    await AsyncStorage.setItem('grc.AB.x', JSON.stringify({ ...sheet(300), earlier: [sheet(100), sheet(200)] }))
+    await settleBackup('grc.AB.x', 300, 'rejected')
+    const after = JSON.parse((await AsyncStorage.getItem('grc.AB.x')) || '{}')
+    expect(after.rejected).toBe(true)
+    expect(after).not.toHaveProperty('earlier')
+  })
+
   it('keeps the backup untouched on a temporary failure', async () => {
     const raw = JSON.stringify({ lastAnswerTime: 100, questions: [{ id: 1 }] })
     await AsyncStorage.setItem('grc.AB.x', raw)
     await settleBackup('grc.AB.x', 100, 'retry')
     expect(await AsyncStorage.getItem('grc.AB.x')).toBe(raw)
+  })
+
+  it('keeps a newer sheet written while it is between its read and its write', async () => {
+    const key = 'rc.1.AB.7'
+    await AsyncStorage.setItem(key, JSON.stringify({ lastAnswerTime: 1, questions: [{ id: 1 }] }))
+    const originalGet = AsyncStorage.getItem
+    let release: () => void = () => {}
+    AsyncStorage.getItem = async (k: string) => {
+      const value = await originalGet(k)
+      await new Promise<void>(resolve => { release = resolve })
+      return value
+    }
+    try {
+      const settling = settleBackup(key, 1, 'delivered')
+      await new Promise(resolve => setTimeout(resolve, 5))
+      const writing = withBackupKeyLock(key, () => AsyncStorage.setItem(key, JSON.stringify({ lastAnswerTime: 2, questions: [{ id: 1 }] })))
+      await new Promise(resolve => setTimeout(resolve, 5))
+      release()
+      await Promise.all([settling, writing])
+    } finally {
+      AsyncStorage.getItem = originalGet
+    }
+    expect(JSON.parse((await AsyncStorage.getItem(key)) || '{}').lastAnswerTime).toBe(2)
+  })
+
+  describe('refused because the exam is over', () => {
+    const KEY = 'rc.1.AB.7'
+    const question = (answer: number) => ({ id: 1, selectedAnswers: [answer], duration: 1000, answerTime: 100 })
+    const refused = {
+      lastAnswerTime: 200,
+      runningTime: 2000,
+      questions: [question(3)],
+      earlier: [{ lastAnswerTime: 100, runningTime: 10, questions: [question(2)] }]
+    }
+    const stored = async () => JSON.parse((await AsyncStorage.getItem(KEY)) || 'null')
+
+    it('gives way to the last sheet before the end (running time at least its durations)', async () => {
+      await AsyncStorage.setItem(KEY, JSON.stringify(refused))
+      expect(await settleBackup(KEY, 200, 'rejected', undefined, 150)).toBe(true)
+      expect(await stored()).toEqual({ lastAnswerTime: 100, runningTime: 1000, questions: [question(2)] })
+    })
+
+    it('leaves a newer answer alone', async () => {
+      const newer = { ...refused, lastAnswerTime: 300 }
+      await AsyncStorage.setItem(KEY, JSON.stringify(newer))
+      expect(await settleBackup(KEY, 200, 'rejected', undefined, 150)).toBe(false)
+      expect(await stored()).toEqual(newer)
+    })
+
+    it('is marked rejected when nothing is in time', async () => {
+      await AsyncStorage.setItem(KEY, JSON.stringify(refused))
+      expect(await settleBackup(KEY, 200, 'rejected', undefined, 99)).toBe(false)
+      expect((await stored()).rejected).toBe(true)
+    })
   })
 })
 
@@ -186,5 +252,64 @@ describe('single flight', () => {
     expect(isBackupKeyActive('rc.1.AB.7')).toBe(true)
     releaseAgain()
     expect(isBackupKeyActive('rc.1.AB.7')).toBe(false)
+  })
+})
+
+describe('addActiveQuestion', () => {
+  it('adds the question without duplicates', () => {
+    expect(addActiveQuestion(undefined, 8)).toEqual([8])
+    expect(addActiveQuestion([8], 8)).toEqual([8])
+    expect(addActiveQuestion([8], 9)).toEqual([8, 9])
+    expect(addActiveQuestion([8], undefined)).toEqual([8])
+    expect(addActiveQuestion(undefined, undefined)).toBeUndefined()
+  })
+})
+
+describe('dropDeliveredActiveQuestions', () => {
+  beforeEach(() => AsyncStorage.clear())
+
+  it('takes the delivered ids out of a newer backup, keeping the ones tapped since', async () => {
+    await AsyncStorage.setItem('trc.k', JSON.stringify({ lastAnswerTime: 30, questions: [{ id: 8 }], activeQuestionIds: [8, 9, 10] }))
+    await dropDeliveredActiveQuestions('trc.k', 20, [8, 9], [9])
+    expect(JSON.parse((await AsyncStorage.getItem('trc.k'))!).activeQuestionIds).toEqual([9, 10])
+  })
+
+  it('keeps a screen write issued while the drop is between its read and its write', async () => {
+    await AsyncStorage.setItem('trc.k', JSON.stringify({ lastAnswerTime: 30, questions: [{ id: 8 }], activeQuestionIds: [8, 9] }))
+    // Only the drop's first read is slowed: it returns, then time passes before it writes.
+    const originalGet = AsyncStorage.getItem
+    let slowed = false
+    AsyncStorage.getItem = async (k: string) => {
+      const value = await originalGet(k)
+      if (!slowed) {
+        slowed = true
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      return value
+    }
+    // The screen's read-union-write, same shape as handleUpdateAnswer.
+    const screenWrite = async () => {
+      await new Promise(resolve => setTimeout(resolve, 5))
+      await withBackupKeyLock('trc.k', async () => {
+        const prev = JSON.parse((await AsyncStorage.getItem('trc.k')) || 'null')?.activeQuestionIds as number[] | undefined
+        await AsyncStorage.setItem('trc.k', JSON.stringify({ lastAnswerTime: 40, questions: [{ id: 8 }, { id: 10 }], activeQuestionIds: [...(prev ?? []), 10] }))
+      })
+    }
+    try {
+      await Promise.all([dropDeliveredActiveQuestions('trc.k', 20, [8, 9]), screenWrite()])
+    } finally {
+      AsyncStorage.getItem = originalGet
+    }
+    const result = JSON.parse((await AsyncStorage.getItem('trc.k'))!)
+    expect(result.lastAnswerTime).toBe(40)
+    expect(result.questions).toEqual([{ id: 8 }, { id: 10 }])
+    expect(result.activeQuestionIds).toEqual([10])
+  })
+
+  it('leaves the backup alone when it is the one that was sent (settleBackup removes it)', async () => {
+    const same = { lastAnswerTime: 20, questions: [{ id: 8 }], activeQuestionIds: [8] }
+    await AsyncStorage.setItem('trc.k', JSON.stringify(same))
+    await dropDeliveredActiveQuestions('trc.k', 20, [8])
+    expect(JSON.parse((await AsyncStorage.getItem('trc.k'))!)).toEqual(same)
   })
 })

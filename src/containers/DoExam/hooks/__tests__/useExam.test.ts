@@ -40,7 +40,7 @@ const mockAuth = {
   subscribeChannel: jest.fn(() => Promise.resolve()),
   unsubscribeChannelSafe: jest.fn()
 }
-jest.mock('@/store/useAuthStore', () => ({ __esModule: true, default: (selector: (s: typeof mockAuth) => unknown) => selector(mockAuth) }))
+jest.mock('@/store/useAuthStore', () => ({ __esModule: true, default: Object.assign((selector: (s: typeof mockAuth) => unknown) => selector(mockAuth), { getState: () => mockAuth }) }))
 const mockGetServerNow = () => Date.now()
 jest.mock('@/hooks/useServerTime', () => ({ __esModule: true, default: () => ({ getServerNow: mockGetServerNow }) }))
 jest.mock('@/hooks/useActivityTracking', () => ({ useActivityTracking: () => ({ track: jest.fn(), trackError: jest.fn() }) }))
@@ -63,7 +63,7 @@ jest.mock('@/hooks/useOnReconnect', () => ({
     mockReconnect.current = onReconnect
   }
 }))
-jest.mock('../useExamSolving', () => ({ __esModule: true, default: jest.fn() }))
+jest.mock('../useExamSolving', () => ({ __esModule: true, POP_QUIZ_WAIT_MS: 20000, default: jest.fn() }))
 
 const api = jest.requireMock('../../apiClients') as Record<string, jest.Mock>
 const useExamSolving = (jest.requireMock('../useExamSolving') as { default: jest.Mock }).default
@@ -110,7 +110,12 @@ beforeEach(() => {
   useExamSolving.mockImplementation(() => ({
     handleResetExamSolving: jest.fn(),
     flushPendingAnswers: () => Promise.resolve(),
-    flushAllAnswers: () => Promise.resolve()
+    flushAllAnswers: () => Promise.resolve(true),
+    settleQuietRefusal: () => {},
+    showFinishRefusal: () => {},
+    setScreenLeft: jest.fn(),
+    isScreenLeft: () => false,
+    isRejoining: () => false
   }))
 })
 afterEach(() => act(() => root?.unmount()))
@@ -391,7 +396,7 @@ it('a signed-in student finishing a pop quiz waits as before, with no guest sess
   })
   await tick()
   await finish()
-  expect(api.finishExam).toHaveBeenCalledWith('AB12C', undefined)
+  expect(api.finishExam).toHaveBeenCalledWith('AB12C', undefined, { timeout: 20000 })
   expect(ref.current.endExam).toBe(true)
   expect(ref.current.isEnding).toBe(false)
 })
@@ -405,8 +410,12 @@ describe('the teacher deletes the attempt while the guest presses Finish', () =>
       // The flush gets 420 ExamAttemptRemoved from the server.
       flushAllAnswers: () => {
         props.onAttemptRemoved()
-        return Promise.resolve()
-      }
+        return Promise.resolve(true)
+      },
+      showFinishRefusal: () => {},
+      setScreenLeft: jest.fn(),
+      isScreenLeft: () => false,
+      isRejoining: () => false
     }))
     await open({})
     await finish()

@@ -1,3 +1,4 @@
+import { EarlierSheet } from "@/utils/helpers/answerBackupHistory"
 import { ConfidenceLevel } from "../../../utils/enums";
 import { ExamEditorType, ExamStatus, QuestionAnswerType } from "@/utils/enums"
 import { CourseInfo } from "@/utils/types"
@@ -94,6 +95,8 @@ export type StoredStudentAnswer = {
     isLearningSpace?: boolean
     /** Device time (ms) of the write: the 30-day sweep ages by it. */
     writtenAt?: number
+    /** What the unsent taps changed (answerBackupHistory). */
+    earlier?: EarlierSheet[]
 }
 export type QuestionGroupResponse = {
     id: number

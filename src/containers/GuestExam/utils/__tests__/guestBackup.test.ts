@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { forgetSentTimes, sentTimesKey } from '@/utils/helpers/answerSendPolicy'
 import { api } from '@/services/api/apiClient'
 import { ConfidenceLevel } from '@/utils/enums'
 import { deliverGuestBackup, flushGuestBackup } from '../guestBackup'
@@ -14,7 +15,12 @@ jest.mock('@/utils/constants', () => ({
 }))
 jest.mock('../guestDevice', () => ({ getGuestDeviceKey: jest.fn(() => Promise.resolve('device-key-0000000000000000000000000000')) }))
 
+const mockDoSync = jest.fn(() => Promise.resolve())
+let mockServerNow = 0
+jest.mock('@/hooks/useServerTime', () => ({ resyncServerTime: () => mockDoSync(), getServerNow: () => mockServerNow }))
+
 const mockPost = api.post as jest.Mock
+beforeEach(() => forgetSentTimes(sentTimesKey('grc.ABCDE', 3616)))
 
 const session = { token: 'tok', code: 'ABCDE', domain: 'acme', isLearningSpace: false }
 
@@ -230,6 +236,61 @@ describe('deliverGuestBackup without a live token', () => {
     mockPost.mockRejectedValue({ response: { status } })
     await expect(deliverGuestBackup('grc.ABCDE.x')).resolves.toBe('rejected')
     expect(await stored('grc.ABCDE.x')).toEqual({ ...deliverable, rejected: true })
+  })
+
+  it('sends the in-time sheet next when an answer after the end got the backup refused', async () => {
+    const key = 'grc.ABCDE'
+    const end = deliverable.lastAnswerTime
+    mockServerNow = end
+    const inTime = { lastAnswerTime: end - 1000, runningTime: 60, questions: [{ ...backup.questions[0], selectedAnswers: [4], answerTime: end - 1000 }] }
+    await AsyncStorage.setItem(key, JSON.stringify({ ...deliverable, earlier: [inTime] }))
+    mockPost
+      .mockRejectedValueOnce({ response: { status: 420, data: { errorKey: 'ExamHasFinished', examEndTime: end - 1 } } })
+      .mockResolvedValueOnce({ data: { status: 1 } })
+
+    await expect(deliverGuestBackup(key)).resolves.toBe('delivered')
+    expect(mockPost).toHaveBeenCalledTimes(2)
+    expect(mockPost.mock.calls[1][1]).toMatchObject({ lastAnswerTime: end - 1000, studentExamSessionId: 3616, questions: [{ selectedAnswers: [4] }] })
+    expect(await AsyncStorage.getItem(key)).toBeNull()
+  })
+
+  it.each([
+    ['late', undefined, 'late-answers'],
+    ['on the live token', { ...session, studentExamSessionId: 3616 }, '/answer']
+  ])('a backup stamped by a clock that was ahead is sent once more at the server time (%s)', async (_, live, route) => {
+    const key = 'grc.ABCDE'
+    mockServerNow = deliverable.lastAnswerTime - 60_000
+    mockDoSync.mockClear()
+    await AsyncStorage.setItem(key, JSON.stringify(deliverable))
+    mockPost
+      .mockResolvedValueOnce({ data: { status: 0, message: 'InvalidRequest: LastAnswerTimeInFuture' } })
+      .mockResolvedValueOnce({ data: { status: 1 } })
+
+    await expect(deliverGuestBackup(key, live)).resolves.toBe('delivered')
+    expect(mockDoSync).toHaveBeenCalledTimes(1)
+    expect(mockPost).toHaveBeenCalledTimes(2)
+    expect(mockPost.mock.calls[1][0]).toContain(route)
+    expect(mockPost.mock.calls[1][1]).toMatchObject({ lastAnswerTime: mockServerNow, questions: [{ questionId: 7, answerTime: mockServerNow }] })
+    expect(mockPost.mock.calls[1][2]).toEqual(mockPost.mock.calls[0][2])
+    expect(await AsyncStorage.getItem(key)).toBeNull()
+  })
+
+  it.each([
+    ['late', undefined],
+    ['on the live token', { ...session, studentExamSessionId: 3616 }]
+  ])('a backup refused as ahead stays while the server time is not known, and goes with the next run (%s)', async (_, live) => {
+    const key = 'grc.ABCDE'
+    const refusal = { data: { status: 0, message: 'InvalidRequest: LastAnswerTimeInFuture' } }
+    mockServerNow = deliverable.lastAnswerTime - 60_000
+    await AsyncStorage.setItem(key, JSON.stringify(deliverable))
+    mockPost.mockResolvedValueOnce(refusal)
+    mockDoSync.mockRejectedValueOnce(new Error('Server time not confirmed'))
+    await expect(deliverGuestBackup(key, live)).resolves.toBe('retry')
+    expect(mockPost).toHaveBeenCalledTimes(1)
+    expect(await stored(key)).toEqual(deliverable)
+    mockPost.mockResolvedValueOnce(refusal).mockResolvedValueOnce({ data: { status: 1 } })
+    await expect(deliverGuestBackup(key, live)).resolves.toBe('delivered')
+    expect(await AsyncStorage.getItem(key)).toBeNull()
   })
 
   it('keeps an older backup without the attempt id and sends nothing', async () => {

@@ -10,11 +10,14 @@ export const getDataStorage = async (key: string) => {
   return null;
 };
 
-export const setDataStorage = async (key: string, value: any) => {
+/** Never throws; false when the value could not be saved (e.g. a full storage). */
+export const setDataStorage = async (key: string, value: any): Promise<boolean> => {
   try {
     await AsyncStorage.setItem(key, value);
+    return true;
   } catch (e) {
     console.log("setData Storage fail");
+    return false;
   }
 };
 

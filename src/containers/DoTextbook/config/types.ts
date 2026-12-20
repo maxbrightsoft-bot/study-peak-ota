@@ -1,5 +1,6 @@
 import { ConfidenceLevel } from "../../../utils/enums";
 import { AnswerRequest } from "@/utils/types";
+import type { EarlierSheet } from "@/utils/helpers/answerBackupHistory";
 import { ExamStatus, QuestionAnswerType, SubjectType, TextbookEditorType } from "../../../utils/enums";
 
 export interface SimplePreparedTextbookResponse {
@@ -137,6 +138,12 @@ export interface PreparedQuestionResponse {
 export type StoredStudentTextbookAnswer = {
   lastAnswerTime: number
   questions: PreparedQuestionResponse[]
+  /** Mock textbook: what the unsent taps changed (answerBackupHistory). */
+  earlier?: EarlierSheet[]
+  /** Device time of the last local write (the 30-day sweep ages by it). */
+  writtenAt?: number
+  /** Questions the student answered themselves since the last confirmed send (LS-03). */
+  activeQuestionIds?: number[]
 }
 
 export type ChangeAnswerTimeRequest = {

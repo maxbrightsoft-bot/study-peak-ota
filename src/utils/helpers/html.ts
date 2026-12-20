@@ -14,3 +14,15 @@ export const stripHtml = (html?: string): string => {
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+const BLANK_TAG = /<\/?[a-zA-Z!][^>]*>/g
+const BLANK_ENTITY = /&nbsp;|&#160;|&#xA0;|&#8203;|&#x200B;|&#65279;|&#xFEFF;/gi
+const MATH_CONTENT = /<math|data-latex|math-chip|<img/i
+
+/** A text answer box is blank when no text and no math/image is left after removing tags, &nbsp;, \u00A0, \u200B, \uFEFF and spaces. */
+export const isBlankTextAnswer = (html?: string): boolean => {
+  if (!html) return true
+  if (MATH_CONTENT.test(html)) return false
+  // Same steps as web (textAnswer.ts) and BE (QuestionAnswerHelper.cs): tags, then invisible entities and characters.
+  return html.replace(BLANK_TAG, '').replace(BLANK_ENTITY, '').replace(/[\s\u00A0\u200B\uFEFF]/g, '').length === 0
+}

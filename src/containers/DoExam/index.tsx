@@ -5,6 +5,7 @@ import { palette } from '@/theme'
 import { ScaledSheet } from 'react-native-size-matters'
 import useExam from './hooks/useExam'
 import NotFoundExam from '@/components/NotFoundExam'
+import ServerTimeLockBanner from '@/components/ServerTimeLockBanner'
 import Loading from '@/components/Loading'
 import HangOnDialog from './components/HangOnDialog'
 import LiveResultDialog from './components/LiveResultDialog'
@@ -93,7 +94,8 @@ const DoExam = ({ examCode, reqTime, guest, onGuestExamEnded, onGuestExit }: Pro
     showResumeDialog,
     handleInteractionWhilePaused,
     handleConfirmResume,
-    handleCancelResume
+    handleCancelResume,
+    serverTimeLock
   } = useExam({ examCode, reqTime, guest, onGuestExamEnded, onGuestExit })
 
   const currentQuestion = useMemo(
@@ -207,6 +209,7 @@ const DoExam = ({ examCode, reqTime, guest, onGuestExamEnded, onGuestExit }: Pro
             />
           </View>
         </View>
+        <ServerTimeLockBanner {...serverTimeLock} />
         {questionStarList.length > 0 && (
           <View
             style={{

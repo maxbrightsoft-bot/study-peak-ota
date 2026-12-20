@@ -11,12 +11,19 @@ import { drainGuestEnds } from "@/containers/GuestExam/utils/guestPendingEnd";
 import {
   AnswerOutcome,
   classifyAnswerOutcome,
+  dropDeliveredActiveQuestions,
+  getHttpStatus,
   isBackupKeyActive,
   parseBackup,
   runBackupFlight,
   settleBackup,
-  shouldSweepBackup
+  shouldSweepBackup,
+  validRunningTime
 } from "@/utils/helpers/answerBackup";
+import { EarlierSheet, getExamEndTime } from "@/utils/helpers/answerBackupHistory";
+import { ANSWER_REQUEST_TIMEOUT_MS, sendBackupSheet, sentTimesKey } from "@/utils/helpers/answerSendPolicy";
+import { noteLateAnswers } from "@/utils/helpers/lateAnswers";
+import { getServerNow, resyncServerTime } from "@/hooks/useServerTime";
 
 type BackupQuestion = {
   id: number;
@@ -29,7 +36,7 @@ type BackupQuestion = {
   unit?: string;
 };
 
-type Backup = { lastAnswerTime?: number; runningTime?: number; questions?: BackupQuestion[]; rejected?: boolean };
+type Backup = { activeQuestionIds?: number[]; lastAnswerTime?: number; runningTime?: number; questions?: BackupQuestion[]; rejected?: boolean; studentExamSessionId?: number };
 
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
@@ -47,6 +54,28 @@ export const shouldSyncTextbookKey = (key: string, currentUserId: number | undef
   if (hasGuestSession || currentUserId === undefined || currentUserId === null) return false;
   return key.split(".")[4] === String(currentUserId);
 };
+
+/** A student exam backup goes out only for its own user, in the academy it was written in, and never in a guest session. */
+export const canSendStudentBackup = (
+  key: string,
+  ctx: { userId?: number; academyId?: number; hasGuestSession: boolean }
+): boolean =>
+  key.split(".").length >= 4 &&
+  ctx.academyId !== undefined &&
+  key.split(".")[1] === String(ctx.academyId) &&
+  shouldSyncRecoverKey(key, ctx.userId, ctx.hasGuestSession);
+
+/**
+ * A textbook backup (trc.<scope>.…) goes out only for its own user, in the space it was written in: scope is the academy id,
+ * or `local` in "My study space" (no academy selected), where the screen writes it.
+ */
+export const canSendTextbookBackup = (
+  key: string,
+  ctx: { userId?: number; academyId?: number; hasGuestSession: boolean }
+): boolean =>
+  key.split(".").length >= 5 &&
+  key.split(".")[1] === (ctx.academyId !== undefined ? String(ctx.academyId) : "local") &&
+  shouldSyncTextbookKey(key, ctx.userId, ctx.hasGuestSession);
 
 export type FlushTarget = { key: string; kind: "student" | "guest" | "textbook" };
 
@@ -70,14 +99,10 @@ export const selectFlushTargets = (keys: readonly string[], { userId, academyId,
     ...pick(
       "rc.",
       "student",
-      key =>
-        key.split(".").length >= 4 &&
-        academyId !== undefined &&
-        key.split(".")[1] === String(academyId) &&
-        shouldSyncRecoverKey(key, userId, hasGuestSession)
+      key => canSendStudentBackup(key, { userId, academyId, hasGuestSession })
     ),
     ...pick("grc.", "guest", () => true),
-    ...pick("trc.", "textbook", key => key.split(".").length >= 5 && shouldSyncTextbookKey(key, userId, hasGuestSession))
+    ...pick("trc.", "textbook", key => canSendTextbookBackup(key, { userId, academyId, hasGuestSession }))
   ];
 };
 
@@ -91,7 +116,7 @@ const doDeliverStudentBackup = async (key: string): Promise<AnswerOutcome> => {
   if (data.rejected) return "rejected";
   const body = {
     lastAnswerTime: data.lastAnswerTime ?? 0,
-    runningTime: data.runningTime || 0,
+    runningTime: validRunningTime(data.runningTime, data.questions),
     questions: data.questions.map(i => ({
       questionId: i.id,
       selectedAnswers: i.selectedAnswers,
@@ -105,61 +130,126 @@ const doDeliverStudentBackup = async (key: string): Promise<AnswerOutcome> => {
     timezone: timezone()
   };
   let outcome: AnswerOutcome;
+  let examEndTime: number | undefined;
   try {
-    outcome = classifyAnswerOutcome(await answerQuestionExam(examCode, body));
+    const response = await sendBackupSheet(
+      body,
+      sheet => answerQuestionExam(examCode, sheet, undefined, undefined, { timeout: ANSWER_REQUEST_TIMEOUT_MS }),
+      resyncServerTime,
+      getServerNow,
+      sentTimesKey(key, data.studentExamSessionId)
+    );
+    outcome = classifyAnswerOutcome(response);
   } catch (error) {
     outcome = classifyAnswerOutcome(undefined, error);
+    examEndTime = getExamEndTime(error);
   }
-  await settleBackup(key, data.lastAnswerTime, outcome, key.replace("rc.", "rb."));
-  return outcome;
+  const hasInTimeSheet = await settleBackup(key, data.lastAnswerTime, outcome, key.replace("rc.", "rb."), examEndTime, undefined, late => noteLateAnswers(key, late));
+  // Ends: each in-time sheet has fewer earlier ones.
+  return hasInTimeSheet ? doDeliverStudentBackup(key) : outcome;
 };
 
 /** Sends a signed-in student's exam backup on their token (refresh included); same keep/remove rules as guests. */
-const deliverStudentBackup = (key: string) => runBackupFlight(key, () => doDeliverStudentBackup(key).catch((): AnswerOutcome => "retry"));
+const deliverStudentBackup = (key: string) =>
+  runBackupFlight(key, () => {
+    // Another academy's session would get the answers refused (and the backup marked rejected): keep it for later.
+    const { user, selectedAcademy } = useAuthStore.getState();
+    if (!canSendStudentBackup(key, { userId: user?.id, academyId: selectedAcademy?.id ?? undefined, hasGuestSession: !!getGuestSession() }))
+      return Promise.resolve<AnswerOutcome>("retry");
+    return doDeliverStudentBackup(key).catch((): AnswerOutcome => "retry");
+  });
 
-const syncTextbookBackup = async (key: string) => {
-  const textbookId = Number(key.split(".")[2]);
-  const dataStr = await AsyncStorage.getItem(key);
-  if (!dataStr) return;
-  try {
-    const data = JSON.parse(dataStr) as Backup;
-    if (!data.questions || !data.questions.length) {
-      await AsyncStorage.removeItem(key);
-      return;
-    }
-    const body = {
-      lastAnswerTime: data.lastAnswerTime,
-      questions: data.questions.map(i => ({
-        questionId: i.id,
-        selectedAnswers: i.selectedAnswers,
-        textualAnswers: i.textualAnswers,
-        duration: i.duration,
-        isStar: i.isStar,
-        answerTime: i.answerTime,
-        unit: i.unit
-      })),
-      timezone: timezone()
-    };
+/** Sends one exam backup now, also while its exam screen is open (which asks for it). */
+export const deliverBackup = (key: string): Promise<AnswerOutcome> =>
+  key.startsWith("grc.") ? deliverGuestBackup(key, getGuestSession()) : deliverStudentBackup(key);
 
-    // Same body as before this change (the textbook route takes no runningTime).
-    const res = await answerQuestionTextbook(textbookId, body as Parameters<typeof answerQuestionTextbook>[1]);
-    if (res.data && res.data.status === 0) {
-      throw new Error(res.data.message || "Validation error");
-    }
-    // Sync success: remove key and rollback key
-    await AsyncStorage.removeItem(key);
-    await AsyncStorage.removeItem(key.replace("trc.", "trb."));
-    if (__DEV__) console.log(`Synced offline answers for textbook ${textbookId}`);
-  } catch (err) {
-    const error = err as { code?: string; message?: string; response?: { status?: number } };
-    if (__DEV__) console.log(`Failed to sync textbook ${textbookId}:`, error?.response?.status ?? error?.message);
-    // If not a network error, remove key
-    if (error?.code !== "ERR_NETWORK" && error?.message !== "Network Error") {
-      await AsyncStorage.removeItem(key);
-      await AsyncStorage.removeItem(key.replace("trc.", "trb."));
-    }
-  }
+/** A plain 4xx refusal does not change on a retry, so (as before) its backup goes. 401 (token), 408, 409 (another save at the same moment), 423 (paused), 426 (app update) and 429 are temporary. */
+const isFinalHttpRefusal = (error: unknown) => {
+  const status = getHttpStatus(error);
+  return status !== undefined && status >= 400 && status < 500 && ![401, 408, 409, 423, 426, 429].includes(status);
 };
+
+/**
+ * Applies what a send of a textbook backup came to. A textbook keeps no rejected backups: a refusal that leaves no
+ * in-time sheet removes it (and its rollback copy). Resolves true when an in-time sheet took its place: send again.
+ * Never touches a newer write: only the content stamped `sentLastAnswerTime` is removed.
+ */
+export const settleTextbookBackup = async (
+  key: string,
+  sentLastAnswerTime: number | undefined,
+  outcome: AnswerOutcome,
+  examEndTime?: number,
+  earlier?: EarlierSheet[],
+  rollbackKey?: string
+): Promise<boolean> => {
+  // examEndTime <= 0 (not started): nothing was in time, so there is no sheet to go back to.
+  const hasInTimeSheet = await settleBackup(key, sentLastAnswerTime, outcome, rollbackKey, examEndTime !== undefined && examEndTime > 0 ? examEndTime : undefined, earlier);
+  // settleBackup marked it rejected: removing it as delivered drops it (unless a newer write came).
+  if (!hasInTimeSheet && outcome === "rejected") await settleBackup(key, sentLastAnswerTime, "delivered", rollbackKey);
+  return hasInTimeSheet;
+};
+
+/**
+ * Sends a textbook backup. Kept on a pause (423), a server error or no network; sent again as its last sheet made
+ * before the end when a mock textbook refuses a late tap (420 + examEndTime); dropped, with its trb. copy, when refused for good.
+ */
+const syncTextbookBackup = async (key: string): Promise<AnswerOutcome> => {
+  // Another academy's session would get the answers refused (and the backup dropped): keep it for later.
+  const { user, selectedAcademy } = useAuthStore.getState();
+  if (!canSendTextbookBackup(key, { userId: user?.id, academyId: selectedAcademy?.id ?? undefined, hasGuestSession: !!getGuestSession() }))
+    return "retry";
+  const textbookId = Number(key.split(".")[2]);
+  const rollbackKey = key.replace("trc.", "trb.");
+  const raw = await AsyncStorage.getItem(key);
+  if (!raw) return "delivered";
+  const data = parseBackup(raw) as Backup | null;
+  if (!data) {
+    await AsyncStorage.multiRemove([key, rollbackKey]);
+    return "delivered";
+  }
+  if (!data.questions || !data.questions.length) {
+    await AsyncStorage.removeItem(key);
+    return "delivered";
+  }
+  const body = {
+    lastAnswerTime: data.lastAnswerTime,
+    questions: data.questions.map(i => ({
+      questionId: i.id,
+      selectedAnswers: i.selectedAnswers,
+      textualAnswers: i.textualAnswers,
+      duration: i.duration,
+      isStar: i.isStar,
+      // The server sets the confidence from the request: leaving it out would clear the student's marks.
+      confidence: i.confidence,
+      answerTime: i.answerTime,
+      unit: i.unit,
+      // Only the questions the student answered themselves count as study (old backups have none: false as before).
+      isActivelyAnswered: data.activeQuestionIds?.includes(i.id) ?? false
+    })),
+    timezoneOffset: new Date().getTimezoneOffset(),
+    timezone: timezone()
+  };
+
+  let outcome: AnswerOutcome;
+  let examEndTime: number | undefined;
+  try {
+    // The textbook route takes no runningTime.
+    outcome = classifyAnswerOutcome(await answerQuestionTextbook(textbookId, body as Parameters<typeof answerQuestionTextbook>[1]));
+  } catch (error) {
+    outcome = classifyAnswerOutcome(undefined, error);
+    if (outcome === "retry" && isFinalHttpRefusal(error)) outcome = "rejected";
+    examEndTime = getExamEndTime(error);
+    if (__DEV__) console.log(`Failed to sync textbook ${textbookId}:`, getHttpStatus(error));
+  }
+  // Ends: each in-time sheet has fewer earlier ones.
+  if (await settleTextbookBackup(key, data.lastAnswerTime, outcome, examEndTime, undefined, rollbackKey)) return syncTextbookBackup(key);
+  // A newer write made during the send must not keep the ids this send delivered.
+  if (outcome === "delivered" && data.activeQuestionIds) await dropDeliveredActiveQuestions(key, data.lastAnswerTime, data.activeQuestionIds);
+  return outcome;
+};
+
+/** Sends one textbook backup now, also while its screen is open (which asks for it). */
+export const deliverTextbookBackup = (key: string): Promise<AnswerOutcome> => runBackupFlight(key, () => syncTextbookBackup(key));
 
 const ROLLBACK_OF: Record<string, string> = { "rb.": "rc.", "grb.": "grc." };
 
@@ -168,7 +258,7 @@ const ROLLBACK_OF: Record<string, string> = { "rb.": "rc.", "grb.": "grc." };
  * and orphan rollback copies (`rb.`/`grb.`) whose backup is gone or swept. Keys of an open exam screen are left alone.
  */
 const sweepExamBackups = async (keys: readonly string[], now: number) => {
-  const candidates = keys.filter(key => (key.startsWith("rc.") || key.startsWith("grc.")) && !isBackupKeyActive(key));
+  const candidates = keys.filter(key => (key.startsWith("rc.") || key.startsWith("grc.") || key.startsWith("trc.")) && !isBackupKeyActive(key));
   const entries = candidates.length ? await AsyncStorage.multiGet(candidates) : [];
   const drop = new Set(entries.filter(([, raw]) => shouldSweepBackup(parseBackup(raw), now)).map(([key]) => key));
   const present = new Set(keys);
@@ -198,7 +288,7 @@ export const syncOfflineAnswers = async () => {
     });
     for (const { key, kind } of targets) {
       if (kind === "textbook") {
-        await syncTextbookBackup(key);
+        if ((await deliverTextbookBackup(key)) === "throttled") break;
         continue;
       }
       const outcome = kind === "student" ? await deliverStudentBackup(key) : await deliverGuestBackup(key, getGuestSession());

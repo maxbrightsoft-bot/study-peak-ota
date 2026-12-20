@@ -12,7 +12,7 @@ import { palette } from '@/theme'
 import { Language, Role } from '../enums'
 import { PauseOrResumeExamRequest } from '../types'
 import { trackErrorStandalone } from '@/hooks/useActivityTracking'
-import { stripHtml } from './html'
+import { isBlankTextAnswer } from './html'
 
 export const toast = {
   success: (message: string) =>
@@ -357,28 +357,41 @@ export const parseEventData = <T = any>(data: any): T | null => {
   }
 }
 
-export const isTextualAnswerEmpty = (text?: string): boolean => {
-  if (!text) return true
-  if (
-    text.includes('class="math-chip"') ||
-    text.includes('data-latex') ||
-    text.includes('<math')
-  ) {
-    return false
-  }
-  if (text.includes('$')) {
-    const withoutDollars = text.replace(/\$/g, '').trim()
-    if (withoutDollars.length > 0) return false
-    return true
-  }
-  const stripped = stripHtml(text)
-  return stripped.length === 0
+/** The server's answer validation refused the send ("InvalidRequest: <code>"). */
+export const isInvalidAnswerRequest = (message?: unknown): boolean =>
+  typeof message === 'string' && message.startsWith('InvalidRequest')
+
+/** Refusal codes that mean the saved answers changed elsewhere, so a reload from the server clears them (same list as the web). */
+const ANSWER_CHANGED_ELSEWHERE_CODES = [
+  'AnswerTimeIsInvalid',
+  'LastAnswerTimeMustBeGreaterThanOldLastAnswerTime',
+  'InvalidRunningTime: Less than old value',
+  'QuestionIdsDoNotMatch'
+]
+
+/** The server refused the send because the saved answers changed elsewhere, e.g. another device answered later (a reload fixes it). */
+export const isAnswerChangedElsewhere = (message?: unknown): boolean =>
+  isInvalidAnswerRequest(message) &&
+  ANSWER_CHANGED_ELSEWHERE_CODES.includes((message as string).slice('InvalidRequest:'.length).trim())
+
+/** The message for a refused answer: a refusal reason is a code, not for the student (it is logged in development only). */
+export const answerRefusedMessage = (t: TFunction, message: string): string => {
+  if (!isInvalidAnswerRequest(message)) return message
+  if (__DEV__) console.warn('[Answer] refused:', message)
+  return t(isAnswerChangedElsewhere(message) ? 'answer_not_saved_reloaded' : 'answer_not_accepted')
 }
+
+/** One definition of a blank text answer box for the whole app (see isBlankTextAnswer). */
+export const isTextualAnswerEmpty = (text?: string): boolean => isBlankTextAnswer(text)
 
 export const hasAnyTextualAnswer = (answers?: string[]): boolean => {
   if (!answers || !Array.isArray(answers) || answers.length === 0) return false
   return answers.some(ans => !isTextualAnswerEmpty(ans))
 }
+
+/** True when any answer box is blank: such a text answer must not be submitted. */
+export const hasBlankTextAnswer = (answers?: string[]): boolean =>
+  Array.isArray(answers) && answers.some(ans => isTextualAnswerEmpty(ans))
 
 export * from './times'
 export * from './html'

@@ -646,6 +646,9 @@
   "update_the_textbook_successfully": "Update the textbook successfully",
   "create_the_textbook_successfully": "Create the textbook successfully",
   "finish_exam_successful": "Finish exam successfully",
+  "pop_quiz_answer_not_saved": "Your last answer has not been saved yet. Check your connection and tap End exam again.",
+  "answer_needs_connection": "No connection. Check your internet to continue.",
+  "answer_unlocks_when_online": "It unlocks by itself once you're back online, or tap Retry.",
   "cancel_exam_successful": "Cancel exam successfully",
   "cancel_exam": "Cancel exam",
   "you_has_been_kicked_out": "You has been kicked out",
@@ -1450,6 +1453,7 @@
   "show_remaining_time": "Show remaining time",
   "time_effect": "Time effect",
   "exam_has_been_restarted": "Exam has been restarted",
+  "exam_questions_updated": "Your teacher just updated this exam. It has been reloaded.",
   "textbook_has_been_restarted": "Textbook has been restarted",
   "exam_has_been_paused": "Exam has been paused",
   "exam_has_been_resumed": "Exam has been resumed",
@@ -3031,5 +3035,9 @@
   "confidence_score": "Confidence score",
   "confidence_score_desc": "Correct rate among confident questions",
   "total_confidence_score_desc": "Combined score considering confidence choosing rate and confidence score",
-  "confidence_score_unit": " pts"
+  "confidence_score_unit": " pts",
+  "fill_or_delete_empty_box": "Fill in or delete the empty answer box.",
+  "answer_not_saved_reloaded": "Not saved: your answers changed elsewhere. Reloaded, please try again.",
+  "answer_not_accepted": "Not saved: the server did not accept this answer.",
+  "answer_after_exam_end": "Not saved: the exam has finished."
 }
