@@ -15,6 +15,10 @@ import useNotes from "./useNotes"
 import { createNoteApi, deleteNoteApi, getNotesApi, updateNoteApi } from "../../ExamResultList/apiClients/noteService"
 import { ExamNoteDialogProps } from "@/containers/IncorrectAnswerNotes/configs/interfaces"
 import * as ImagePicker from 'expo-image-picker';
+import type { PublicResultLink } from "@/navigators/publicResultLink"
+import { getPublicResultNotesApi } from "@/containers/PublicResult/apiClients"
+import { PublicLinkError, toPublicLinkError } from "@/containers/PublicResult/configs/publicLinkError"
+import type { UseNotesOptions } from "./useNotes"
 
 interface UseExamResultNoteParams {
     questionOptions: any[]
@@ -34,9 +38,21 @@ interface UseExamResultNoteParams {
     wrongNoteReviewerName?: string
     wrongNoteReviewedAt?: string
     onWrongNoteConsumed?: () => void
+    /** Shared result link: notes come from the anonymous public route, read-only, no "own notes only" filter. */
+    shareLink?: PublicResultLink
+    onShareLinkError?: (error: PublicLinkError) => void
 }
 
 const STUDENT_EXAM_NOTE_PAGE_SIZE = 100
+
+// The public notes route takes the attempt id and paging/sort only (studentId / examCode are not used there).
+const toPublicNotesQuery = (query: NoteSearchQuery) => ({
+    studentExamSessionId: Number(query.studentExamSessionId),
+    currentPage: query.currentPage,
+    pageSize: query.pageSize,
+    sortColumnName: query.sortColumnName,
+    sortColumnDirection: query.sortColumnDirection
+})
 
 const useExamResultNote = ({
     questionOptions,
@@ -54,12 +70,28 @@ const useExamResultNote = ({
     wrongNoteRejectReason,
     wrongNoteReviewerName,
     wrongNoteReviewedAt,
-    onWrongNoteConsumed
+    onWrongNoteConsumed,
+    shareLink,
+    onShareLinkError
 }: UseExamResultNoteParams) => {
 
     const { t } = useTranslation()
     const user = useAuthStore(state => state.user)
-    const isStudent = !!user?.roles?.includes('Student')
+    const isShareLink = !!shareLink
+    // Public notes always have isOwned = false: the student "own notes only" filter must not run on them.
+    const isStudent = !isShareLink && !!user?.roles?.includes('Student')
+    const onShareLinkErrorRef = useRef(onShareLinkError)
+    onShareLinkErrorRef.current = onShareLinkError
+    const shareNotesOptions = useMemo<UseNotesOptions | undefined>(
+        () =>
+            shareLink
+                ? {
+                      fetchNotes: query => getPublicResultNotesApi(shareLink, toPublicNotesQuery(query)),
+                      onError: error => onShareLinkErrorRef.current?.(toPublicLinkError(error))
+                  }
+                : undefined,
+        [shareLink]
+    )
     const setLoadingWithoutOverlay = useAuthStore(state => state.setLoadingWithoutOverlay)
     const [notesFilter, setNotesFilter] = useState<NoteSearchQuery>()
     const [selectedNote, setSelectedNote] = useState<NoteResponse>()
@@ -206,7 +238,7 @@ const useExamResultNote = ({
         handleNoteUpdated,
         handleNoteRemoved,
         notes
-    } = useNotes(setNotesFilter, notesFilter)
+    } = useNotes(setNotesFilter, notesFilter, shareNotesOptions)
 
     // H1: "#n" for every note whose question has 2+ notes (web noteNumbers).
     const noteNumbers = useMemo(() => getQuestionNoteNumbers(notes, isStudent), [notes, isStudent])
@@ -481,6 +513,15 @@ const useExamResultNote = ({
     }
 
     useEffect(() => {
+        if (isShareLink) {
+            // Shared link: the attempt's notes in one page, no signed-in user needed.
+            setNotesFilter(
+                studentExamSessionId
+                    ? { ...DEFAULT_NOTE_FILTER, pageSize: STUDENT_EXAM_NOTE_PAGE_SIZE, studentExamSessionId }
+                    : undefined
+            )
+            return
+        }
         if (!user?.id || (!examCode && !studentTextbookSessionId)) {
             setNotesFilter(undefined)
         } else {
@@ -501,7 +542,7 @@ const useExamResultNote = ({
             }
         }
         // G4: another attempt of the same exam is another filter.
-    }, [user?.id, isStudent, examCode, studentExamSessionId, studentTextbookSessionId])
+    }, [isShareLink, user?.id, isStudent, examCode, studentExamSessionId, studentTextbookSessionId])
 
     // One-shot per navigation: open the editor on the question handed over by My Wrong Note.
     useEffect(() => {

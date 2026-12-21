@@ -28,7 +28,8 @@ const IncorrectAnswerNotes = ({ onCreateNote, notesContainerProps }: Props) => {
       >
         <Text style={{ color: palette.main[600], fontSize: 16, fontWeight: 600 }}>{t('incorrect_answer_notes')}</Text>
       </View>
-      <NewNoteButton onPress={handleCreateNote} />
+      {/* Read-only (shared result link): no handler, no button. */}
+      {!!onCreateNote && <NewNoteButton onPress={handleCreateNote} />}
       <NotesContainer {...notesContainerProps} />
     </View>
   )

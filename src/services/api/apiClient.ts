@@ -1,7 +1,5 @@
 import qs from 'qs'
 import axios, { AxiosInstance } from 'axios'
-import { Platform } from 'react-native'
-import DeviceInfo from 'react-native-device-info'
 import {
   ACADEMY_DOMAIN,
   ACCESS_TOKEN,
@@ -28,6 +26,7 @@ import { applyMockAdapter } from '@/demoData/mockInterceptor';
 import { trackErrorStandalone } from '@/hooks/useActivityTracking';
 import { getGuestAcademyHeaders, getGuestSession, GuestSession, isGuestAcademyOnlyRoute, isGuestTokenRoute } from '@/containers/GuestExam/utils/guestSession';
 import { expireGuestSession } from '@/containers/GuestExam/utils/guestNavigation';
+import { applyVersionHeaders } from './versionHeaders';
 import { isOwnApiUrl, isSessionSwitching, shouldExpireGuestOn401 } from './sessionGuard';
 
 declare module 'axios' {
@@ -319,13 +318,7 @@ export const ensureValidToken = async (thresholdSeconds = 300): Promise<string |
       }
       if (language) config.headers[LanguageHeaders] = `${language}`
 
-      config.headers['x-platform'] = Platform.OS;
-      config.headers['x-app-version'] = DeviceInfo.getVersion();
-      await waitForAppStoreHydration();
-      config.headers['x-bundle-version'] = useAppStore.getState().bundleVersion;
-      if (__DEV__) {
-        config.headers['x-dev-mode'] = 'true';
-      }
+      applyVersionHeaders(config.headers);
 
       if (__DEV__) {
         console.log('[API REQ]', config.method?.toUpperCase(), config.url, config.params);

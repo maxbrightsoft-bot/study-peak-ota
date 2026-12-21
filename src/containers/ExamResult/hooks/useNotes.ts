@@ -23,11 +23,23 @@ import {
     NotesRequest
 } from "../configs/notesRequestGuard"
 
+export type NotesPage = { items?: NoteResponse[]; totalPages?: number }
+
+export type UseNotesOptions = {
+    /** Replaces GET api/Notes (shared result link: the anonymous public notes route). */
+    fetchNotes?: (query: NoteSearchQuery) => Promise<{ data?: NotesPage }>
+    /** Replaces the error toast. */
+    onError?: (error: unknown) => void
+}
+
 const useNotes = (
     setFilter: Dispatch<SetStateAction<NoteSearchQuery | undefined>>,
-    filter?: NoteSearchQuery
+    filter?: NoteSearchQuery,
+    options?: UseNotesOptions
 ) => {
     const { t } = useTranslation()
+    const optionsRef = useRef(options)
+    optionsRef.current = options
     const [totalPages, setTotalPages] = useState<number>(0)
     const [notes, setNotes] = useState<NoteResponse[]>([])
     const [isLoadingNotes, setLoadingNotes] = useState<boolean>(false)
@@ -75,15 +87,18 @@ const useNotes = (
                 requestSeqRef.current
             )
         try {
-            const res = await getNotesApi(current)
+            const fetchNotes = optionsRef.current?.fetchNotes
+            const res = fetchNotes ? await fetchNotes(current) : await getNotesApi(current)
             if (!isCurrent()) return
-            const data = res.data
+            const data: NotesPage | undefined = res.data
             setTotalPages(data?.totalPages || 0)
             const items: NoteResponse[] = data?.items || []
             setNotes(prev => mergeNotesPage(prev, items, current.currentPage))
         } catch (error) {
             if (!isCurrent()) return
-            toast.error(getErrorMessage(t, error))
+            const onError = optionsRef.current?.onError
+            if (onError) onError(error)
+            else toast.error(getErrorMessage(t, error))
         } finally {
             if (inFlightRef.current?.seq === request.seq) {
                 inFlightRef.current = null

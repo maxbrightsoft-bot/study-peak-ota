@@ -3,7 +3,7 @@ import { Action, NoteResponse, Question, RestartTextbookRequest } from '@/utils/
 import { FontAwesome, FontAwesome5, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Platform, Pressable, Text, TouchableOpacity, View } from 'react-native'
-import { ScaledSheet } from 'react-native-size-matters'
+import { ScaledSheet, ms } from 'react-native-size-matters'
 import { ExamStatusView } from '@/utils/enums'
 import ExamMyAnswer from '@/containers/MyAnswer/views/ExamMyAnswer'
 import TextbookMyAnswer from '@/containers/MyAnswer/views/TextbookMyAnswer'
@@ -36,6 +36,9 @@ import { Routes } from '@/navigators/RouteName'
 import useAuthStore from '@/store/useAuthStore'
 import { FEATURE_MYWRONGNOTE } from '@/utils/constants'
 import TextTooltip from '@/components/Tooltip/TextTooltip'
+import Skeleton from '@/components/Skeleton'
+import type { PublicResultLink } from '@/navigators/publicResultLink'
+import type { PublicLinkError } from '@/containers/PublicResult/configs/publicLinkError'
 
 type Props = {
   examCode?: string
@@ -62,11 +65,19 @@ type Props = {
   showPendingLoader?: boolean
   onWrongNoteConsumed?: () => void
   onViewQA?: (studentId: number, sessionId?: number, questionId?: number, isTextbook?: boolean) => void
+  /**
+   * Shared result link (PublicResult screen): read-only, inline (no drawer, no header), public bundle/notes only.
+   * No action is offered (restart, Q&A, note writing, wrong-note hub, history, print). Pass `studentExamSessionId`.
+   */
+  shareLink?: PublicResultLink
+  /** Every failed public call of the shared result (bundle, notes). The screen decides what to show. */
+  onShareLinkError?: (error: PublicLinkError) => void
 }
 
-const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed }: Props) => {
+const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed, shareLink, onShareLinkError }: Props) => {
   // Both chapter and textbook results share the same textbook UI branches
   const chapterId = chapterIdProp || textbookId
+  const isShareLink = !!shareLink
   const isStudent = useAuthStore(state => state.user)?.roles?.includes('Student')
   const {
     t,
@@ -97,7 +108,9 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     wrongNoteReviewedAt,
     onWrongNoteConsumed,
     isPrint: false,
-    onClose
+    onClose,
+    shareLink,
+    onShareLinkError
   })
 
   // const {
@@ -168,7 +181,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     (textbookResult as any)?.studentTextbookId
 
   useEffect(() => {
-    if (!effectiveTextbookId) return
+    if (!effectiveTextbookId || isShareLink) return
     getTextbookByIdApi(effectiveTextbookId)
       .then(res => {
         if (res?.data?.data) {
@@ -176,7 +189,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         }
       })
       .catch(() => {})
-  }, [effectiveTextbookId])
+  }, [effectiveTextbookId, isShareLink])
 
   const startPageOptions = useMemo(() => {
     const arrOptions: { label: string; value: number }[] = []
@@ -482,7 +495,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
 
 
 
-  const noteItemActions: Action<NoteResponse>[] = [
+  // Shared link: notes are read-only (no edit / delete).
+  const noteItemActions: Action<NoteResponse>[] = isShareLink ? [] : [
     {
       label: 'edit_note',
       startIcon: <Ionicons name="create-outline" size={19} color={palette.grey[700]} />,
@@ -535,7 +549,9 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
       case ExamStatusView.MyAnswers:
         return chapterId
           ? textbookResult && <TextbookMyAnswer data={textbookResult} effectSize={effectSize} onCreateNote={handleOpenNoteDialogFromQuestion} onCreateQuestion={(q) => handleOpenQuestionDialog(null as any, q)} />
-          : resultData && <ExamMyAnswer data={resultData} categories={categoryResponses} effectSize={effectSize} onCreateNote={handleOpenNoteDialogFromQuestion} onCreateQuestion={(q) => handleOpenQuestionDialog(null as any, q)} />
+          : resultData && (isShareLink
+            ? <ExamMyAnswer data={resultData} categories={categoryResponses} effectSize={effectSize} readOnly />
+            : <ExamMyAnswer data={resultData} categories={categoryResponses} effectSize={effectSize} onCreateNote={handleOpenNoteDialogFromQuestion} onCreateQuestion={(q) => handleOpenQuestionDialog(null as any, q)} />)
       case ExamStatusView.QuestionAnalysis:
         return chapterId
           ? textbookResult && (
@@ -558,12 +574,88 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         return (
           <IncorrectAnswerNotes
             notesContainerProps={notesContainerProps}
-            onCreateNote={handleOpenNoteDialogCreateNote}
+            onCreateNote={isShareLink ? undefined : handleOpenNoteDialogCreateNote}
           />
         )
       default:
         return
     }
+  }
+
+  const resultBody = (
+    <View style={styles.container}>
+      <View style={styles.tabs}>
+        {examStatusViewOptions(t, chapterId).map(({ label, value }, index) => {
+          const active = value === examStatusView
+          return (
+            <Pressable
+              key={index}
+              onPress={() => handleChangeExamStatusView(value)}
+              style={[styles.tabButton, active && styles.tabButtonActive]}
+            >
+              <Text style={[styles.tabText, active && styles.tabTextActive]}>{t(label)}</Text>
+            </Pressable>
+          )
+        })}
+      </View>
+      {resultData && (
+        <View
+          style={{ flexDirection: 'row', paddingHorizontal: 20, paddingVertical: 8, gap: 10, alignItems: 'center', backgroundColor: '#fff' }}
+        >
+          <Text style={{ color: '#222222', fontSize: 12, fontWeight: '600' }}>{resultData?.subjectName}</Text>
+          <View style={{ height: 12, width: 2, backgroundColor: palette.grey[300] }} />
+          <TextTooltip
+            text={resultData?.title || ''}
+            numberOfLines={1}
+            textStyle={{ color: '#222222', fontSize: 12, fontWeight: '400' }}
+            containerStyle={{ flex: 1 }}
+          />
+        </View>
+      )}
+      {FEATURE_MYWRONGNOTE && isStudent && !isShareLink && !chapterId && !!resultData?.examSessionId && !isWrongNoteHandover && (
+        <TouchableOpacity
+          style={styles.wrongNoteLink}
+          activeOpacity={0.8}
+          onPress={() =>
+            navigate(Routes.Auth.MyWrongNote, {
+              deepLinkKey: Date.now(),
+              examSessionId: resultData.examSessionId,
+              studentExamSessionId
+            })
+          }
+        >
+          <Ionicons name="document-text-outline" size={16} color={palette.main[600]} />
+          <Text style={styles.wrongNoteLinkText}>{t('mywrongnote_open_hub')}</Text>
+        </TouchableOpacity>
+      )}
+      <View style={styles.contentContainer}>{renderBody()}</View>
+    </View>
+  )
+
+  // Shared result link: inline in the PublicResult screen (it owns header, back and print), read-only.
+  // No action menu, no dialogs, no print capture; the note drawer gets the note itself (no fetch, no edit/delete).
+  if (isShareLink) {
+    return (
+      <View style={styles.shareRoot}>
+        {resultData ? (
+          resultBody
+        ) : (
+          <View style={styles.shareSkeleton} accessibilityState={{ busy: true }} testID="exam-result-share-pending">
+            <Skeleton height={ms(36)} borderRadius={ms(8)} />
+            <Skeleton height={ms(140)} borderRadius={ms(14)} />
+            <Skeleton height={ms(220)} borderRadius={ms(14)} />
+          </View>
+        )}
+        {!!selectedNoteView && (
+          <NoteDrawer
+            open={!!selectedNoteView}
+            data={selectedNoteView}
+            onClose={handleCloseNoteDrawer}
+            showStudentInfo={false}
+          />
+        )}
+      </View>
+    )
   }
 
   const isPending =
@@ -823,53 +915,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
           </Menu>}
         </View>
       </View>
-      <View style={styles.container}>
-        <View style={styles.tabs}>
-          {examStatusViewOptions(t, chapterId).map(({ label, value }, index) => {
-            const active = value === examStatusView
-            return (
-              <Pressable
-                key={index}
-                onPress={() => handleChangeExamStatusView(value)}
-                style={[styles.tabButton, active && styles.tabButtonActive]}
-              >
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>{t(label)}</Text>
-              </Pressable>
-            )
-          })}
-        </View>
-        {resultData && (
-          <View
-            style={{ flexDirection: 'row', paddingHorizontal: 20, paddingVertical: 8, gap: 10, alignItems: 'center', backgroundColor: '#fff' }}
-          >
-            <Text style={{ color: '#222222', fontSize: 12, fontWeight: '600' }}>{resultData?.subjectName}</Text>
-            <View style={{ height: 12, width: 2, backgroundColor: palette.grey[300] }} />
-            <TextTooltip
-              text={resultData?.title || ''}
-              numberOfLines={1}
-              textStyle={{ color: '#222222', fontSize: 12, fontWeight: '400' }}
-              containerStyle={{ flex: 1 }}
-            />
-          </View>
-        )}
-        {FEATURE_MYWRONGNOTE && isStudent && !chapterId && !!resultData?.examSessionId && !isWrongNoteHandover && (
-          <TouchableOpacity
-            style={styles.wrongNoteLink}
-            activeOpacity={0.8}
-            onPress={() =>
-              navigate(Routes.Auth.MyWrongNote, {
-                deepLinkKey: Date.now(),
-                examSessionId: resultData.examSessionId,
-                studentExamSessionId
-              })
-            }
-          >
-            <Ionicons name="document-text-outline" size={16} color={palette.main[600]} />
-            <Text style={styles.wrongNoteLinkText}>{t('mywrongnote_open_hub')}</Text>
-          </TouchableOpacity>
-        )}
-        <View style={styles.contentContainer}>{renderBody()}</View>
-      </View>
+      {resultBody}
       {!!textbookResult && (
         <View style={styles.bottomBar}>
           <View style={styles.bottomBarContainer}>
@@ -987,6 +1033,14 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
 export default ExamResult
 
 const styles = ScaledSheet.create({
+  shareRoot: {
+    flex: 1,
+    backgroundColor: palette.grey[100]
+  },
+  shareSkeleton: {
+    padding: '16@ms',
+    gap: '12@ms'
+  },
   pending: {
     flex: 1,
     alignItems: 'center',
