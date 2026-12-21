@@ -4,7 +4,8 @@ export enum ExamEvent {
   PauseResumeExam = "pause-resume-exam",
   RestartExam = "restart-exam",
   AddExtraDuration = "add-extra-duration-exam",
-  TeacherKickOutStudent = "teacher-kick-out-student"
+  TeacherKickOutStudent = "teacher-kick-out-student",
+  StudentAttemptsFinished = "student-attempts-finished"
 }
 
 export enum ExamEditorType {
