@@ -43,7 +43,7 @@ import { getHttpStatus, loadPastDelivery } from '@/utils/helpers/answerBackup';
 import { ANSWER_REQUEST_TIMEOUT_MS, isPermanentRefusal, rejoinDelay } from '@/utils/helpers/answerSendPolicy';
 import { lateAnswersHidden } from '@/utils/helpers/lateAnswers';
 import { getGuestSession, GuestSession, rememberGuestAttempt } from '@/containers/GuestExam/utils/guestSession';
-import { readExtraDuration } from '../config/parsePusherPayload';
+import { parsePusherPayload, readExtraDuration } from '../config/parsePusherPayload';
 import { applyServerPause, isOutdatedPauseEvent } from '../config/pauseSync';
 import { followsLiveTimer, isAttemptPaused } from '../config/liveEvents';
 
@@ -1061,6 +1061,16 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
   checkExamEndedRef.current = checkExamEnded;
   useOnReconnect(() => checkExamEnded(), !!exam && !isEnding);
 
+  // The teacher force-finished some attempts from the session list: end this one only if it is among them.
+  const handleStudentAttemptsFinished = (data?: any) => {
+    const payload = parsePusherPayload<{ studentExamSessionIds?: unknown; StudentExamSessionIds?: unknown }>(data);
+    const ids = payload?.studentExamSessionIds ?? payload?.StudentExamSessionIds;
+    const ownId = Number(exam?.studentExamSessionId);
+    if (!Array.isArray(ids) || !ownId || !ids.some(id => Number(id) === ownId)) return;
+    // Force finish targets own-timer attempts, so skip the live-only guard.
+    handleTeacherFinishExam(undefined, true);
+  };
+
   const handleUpdateQuestionList = (questions: Question[]) => {
     setQuestionList(questions);
   };
@@ -1224,7 +1234,8 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     [ExamEvent.AddExtraDuration]: handleTeacherAddDurationExam,
     [ExamEvent.TerminateExam]: (data: any) => handleTeacherFinishExam(data),
     [ExamEvent.PauseResumeExam]: handleTeacherPauseResumeExam,
-    [ExamEvent.RestartExam]: handleTeacherRestartExam
+    [ExamEvent.RestartExam]: handleTeacherRestartExam,
+    [ExamEvent.StudentAttemptsFinished]: handleStudentAttemptsFinished
   }
 
   const handleListenerEvent = async () => {
