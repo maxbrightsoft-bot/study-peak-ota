@@ -16,9 +16,11 @@ interface Props {
   effectSize?: EffectSize[]
   onCreateNote?: (question: Question) => void
   onCreateQuestion?: (question: Question) => void
+  /** Shared result link: no Q&A / Note buttons. */
+  readOnly?: boolean
 }
 
-const MyAnswer: FC<Props> = ({ data, categories, effectSize, onCreateNote, onCreateQuestion }) => {
+const MyAnswer: FC<Props> = ({ data, categories, effectSize, onCreateNote, onCreateQuestion, readOnly }) => {
   const isMath = data.type === SubjectType.Math
   const { t } = useTranslation()
 
@@ -142,6 +144,7 @@ const MyAnswer: FC<Props> = ({ data, categories, effectSize, onCreateNote, onCre
           isFirst={isFirst}
           onCreateNote={onCreateNote}
           onCreateQuestion={onCreateQuestion}
+          readOnly={readOnly}
         />
       </View>
     )

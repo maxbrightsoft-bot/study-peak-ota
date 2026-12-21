@@ -17,6 +17,8 @@ export interface AnswerItemProps {
     effectSize?: EffectSize
     onCreateNote?: (question: Question) => void
     onCreateQuestion?: (question: Question) => void
+    /** Shared result link: no Q&A / Note buttons. */
+    readOnly?: boolean
 }
 
 export interface TextbookAnswerItemProps {

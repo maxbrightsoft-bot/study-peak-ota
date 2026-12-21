@@ -25,6 +25,8 @@ import { isDemoMode } from '@/demoData/mockInterceptor'
 import { removeLegacyGuestSession } from '@/containers/GuestExam/utils/guestSession'
 import { startOfflineSyncListener } from '@/services/offlineSync'
 import { TRUSTED_WEB_HOSTS } from '@/utils/constants/trustedHosts'
+import PublicResultScreen from '@/screens/PublicResult'
+import { parsePublicResultPath } from './publicResultLink'
 
 const Stack = createNativeStackNavigator()
 
@@ -59,6 +61,11 @@ const linking: any = {
     },
   },
   getStateFromPath(path: string, options: any) {
+    // Public result link: before every other rule, same behaviour signed in or out, no login redirect.
+    const publicResult = parsePublicResultPath(path)
+    if (publicResult) {
+      return { routes: [{ name: Routes.PublicResult, params: publicResult }] }
+    }
     const loginMatch = path.match(/^\/?login\/([^/?]+)/)
     if (loginMatch?.[1]) {
       return {
@@ -223,6 +230,7 @@ const RootNavigation: React.FC = () => {
               <Stack.Screen name={MainRoutes.AuthStack} component={Authorized} />
             )}
             <Stack.Screen name={Routes.AcademyRequest} component={AcademyRequestScreen} />
+            <Stack.Screen name={Routes.PublicResult} component={PublicResultScreen} />
             <Stack.Screen name={Routes.AcademyInvitation} component={AcademyInvitationScreen} />
             <Stack.Screen name={Routes.Auth.Tutorial} component={TutorialScreen} />
           </Stack.Navigator>

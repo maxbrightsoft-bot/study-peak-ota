@@ -15,6 +15,9 @@ import { examStatusViewOptions } from "../configs/constants"
 import _ from "lodash"
 import { ExamResultRequest, ExamResultRequestArgs, isLatestResponse, isRequestPending, resultRequestKey } from "../configs/requestGuard"
 import { ExamResultBundlePart, ExamResultBundleResponse } from "../configs/types"
+import type { PublicResultLink } from "@/navigators/publicResultLink"
+import { getPublicResultBundleApi } from "@/containers/PublicResult/apiClients"
+import { PublicLinkError, toPublicLinkError } from "@/containers/PublicResult/configs/publicLinkError"
 
 // Parts refetched on refocus once the overall parts are loaded for the same attempt
 const REFOCUS_PARTS: ExamResultBundlePart[] = ['result', 'longTimeSpend', 'effectSize', 'timelyOrderQuestion', 'categories']
@@ -52,9 +55,12 @@ type Props = {
   onWrongNoteConsumed?: () => void
   initialTab?: ExamStatusView
   onClose?: () => void
+  /** Shared result link: anonymous public bundle only, no login-only call, no global loader, errors go to onShareLinkError. */
+  shareLink?: PublicResultLink
+  onShareLinkError?: (error: PublicLinkError) => void
 }
 
-const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, studentExamSessionId, initialTab, onClose, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, onWrongNoteConsumed }: Props) => {
+const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, studentExamSessionId, initialTab, onClose, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, onWrongNoteConsumed, shareLink, onShareLinkError }: Props) => {
   const { t } = useTranslation()
   const user = useAuthStore(state => state.user)
   const setLoading = useAuthStore(state => state.setLoading)
@@ -83,6 +89,9 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
   const overallLoadedKeyRef = useRef<string | undefined>(undefined)
   const overallAttemptRef = useRef<string | undefined>(undefined)
   const [useBundle, setUseBundle] = useState(!isBundleUnsupported)
+  const isShareLink = !!shareLink
+  const onShareLinkErrorRef = useRef(onShareLinkError)
+  onShareLinkErrorRef.current = onShareLinkError
 
   const isLatestSessionUnfinished = useMemo(() => {
     const data = latestSession || resultData
@@ -136,7 +145,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
     latestSeqByKeyRef.current[resultRequestKey(args)] = request.seq
     pendingSeqsRef.current.add(request.seq)
     setErrorMessage(undefined) // RV-102
-    setLoading(true)
+    if (!isShareLink) setLoading(true)
     return request
   }
 
@@ -145,7 +154,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
 
   const finishRequest = (request: ExamResultRequest) => {
     pendingSeqsRef.current.delete(request.seq)
-    if (pendingSeqsRef.current.size === 0) setLoading(false)
+    if (pendingSeqsRef.current.size === 0 && !isShareLink) setLoading(false)
   }
 
   // Focus calls the latest getData (current params), not the one of the render that created the callback.
@@ -298,11 +307,39 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
     }
   }
 
+  // Shared result link: one public bundle call (all parts) for the attempt. Never the signed-in user's APIs.
+  const getSharedStudentData = async (args: ExamResultRequestArgs, link: PublicResultLink) => {
+    const sessionId = Number(args.studentExamSessionId)
+    if (!sessionId) return
+    const request = startRequest(args)
+    try {
+      const res = await getPublicResultBundleApi(link, { studentExamSessionId: sessionId })
+      const bundle: ExamResultBundleResponse | undefined = res.data?.data
+      if (!isCurrentResponse(request)) return
+      setResultData(bundle?.result ?? undefined)
+      setLongTimeSpend(bundle?.longTimeSpend ?? [])
+      setEffectSize(bundle?.effectSize ?? undefined)
+      setTimelyOrderQuestions(bundle?.timelyOrderQuestion ?? [])
+      setCategoryResponses(bundle?.categories || [])
+      setOverallBundle(bundle)
+    } catch (error) {
+      if (!isCurrentResponse(request)) return
+      setErrorMessage(getErrorMessage(t, error))
+      onShareLinkErrorRef.current?.(toPublicLinkError(error))
+    } finally {
+      finishRequest(request)
+    }
+  }
+
   const getData = () => {
-    if (!user?.email) return
+    if (!user?.email && !shareLink) return
     const args = latestArgsRef.current
     // Focus right after a params change (or a refocus): the latest fetch for these args is still running.
     if (isRequestPending(args, latestSeqByKeyRef.current, pendingSeqsRef.current)) return
+    if (shareLink) {
+      getSharedStudentData(args, shareLink)
+      return
+    }
     if (args.chapterId)
       getDataTextbookResult(args)
     else
@@ -372,7 +409,9 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
     wrongNoteRejectReason,
     wrongNoteReviewerName,
     wrongNoteReviewedAt,
-    onWrongNoteConsumed
+    onWrongNoteConsumed,
+    shareLink,
+    onShareLinkError
   }
   )
 
@@ -481,7 +520,8 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
       openProblem,
       categoryResponses,
       overallBundle,
-      useBundle: !chapterId && useBundle,
+      // Shared link: the chart hooks must use the bundle (their per-part endpoints are login-only).
+      useBundle: isShareLink || (!chapterId && useBundle),
       examCode,
       errorMessage,
       selectedQuestion,

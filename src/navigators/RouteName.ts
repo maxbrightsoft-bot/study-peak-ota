@@ -37,6 +37,7 @@ export const Routes = {
     AcademyRequest: "ACADEMY_REQUEST",
     AcademyInvitation: "ACADEMY_INVITATION",
     AcademyLogin: "ACADEMY_LOGIN",
+    PublicResult: "PUBLIC_RESULT",
 }
 
 export const MainRoutes = {

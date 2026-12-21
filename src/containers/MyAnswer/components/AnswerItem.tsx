@@ -16,6 +16,7 @@ const AnswerItem: FC<AnswerItemProps> = ({
   effectSize,
   onCreateNote,
   onCreateQuestion,
+  readOnly = false,
 }) => {
   const { t } = useTranslation();
 
@@ -220,16 +221,19 @@ const AnswerItem: FC<AnswerItemProps> = ({
         </View>
       </View>
 
-      <View style={styles.footer}>
-        <TouchableOpacity style={styles.footerButton} onPress={() => onCreateQuestion?.(data)}>
-          <Ionicons name="chatbubbles-outline" size={16} color="#4B5563" />
-          <Text style={styles.footerText}>{t('qna')}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.footerButton} onPress={() => onCreateNote?.(data)}>
-          <Ionicons name="document-text-outline" size={16} color="#4B5563" />
-          <Text style={styles.footerText}>{t('note')}</Text>
-        </TouchableOpacity>
-      </View>
+      {/* Read-only (shared result link): no Q&A / Note buttons. */}
+      {!readOnly && (
+        <View style={styles.footer}>
+          <TouchableOpacity style={styles.footerButton} onPress={() => onCreateQuestion?.(data)}>
+            <Ionicons name="chatbubbles-outline" size={16} color="#4B5563" />
+            <Text style={styles.footerText}>{t('qna')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.footerButton} onPress={() => onCreateNote?.(data)}>
+            <Ionicons name="document-text-outline" size={16} color="#4B5563" />
+            <Text style={styles.footerText}>{t('note')}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
     </View>
   );
 };
