@@ -6,6 +6,7 @@ import { Modal,
     ScrollView } from "react-native";
 import { useTranslation } from "react-i18next";
 import moment from "moment";
+import { serverMoment } from "@/hooks/useServerTime";
 import { Timer } from "../../configs/types";
 import { TimerStatus } from "@/utils/enums";
 import { DATE_TIME_MIN_VALUE } from "@/utils/constants";
@@ -43,7 +44,7 @@ const AddTimerDialog: FC<AddTimerDialogProps> = ({
     const createDefaultTimer = (): Timer => {
         const base = addParams 
             ? (addParams.position === "above" ? addParams.maxEndTime.clone() : addParams.minStartTime.clone()) 
-            : (selectedDate ? selectedDate.clone() : moment());
+            : (selectedDate ? selectedDate.clone() : serverMoment());
         
         let start, end;
         if (addParams) {

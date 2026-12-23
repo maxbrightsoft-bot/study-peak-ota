@@ -1,4 +1,5 @@
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
+import moment from 'moment';
 import { useState, useEffect } from 'react';
 import { AppState, AppStateStatus, NativeEventSubscription } from 'react-native';
 import { getGuestSession, onGuestSessionSaved } from '@/containers/GuestExam/utils/guestSession';
@@ -16,10 +17,16 @@ const CLOCK_CHECK_MS = 5000;
 const DRIFT_LIMIT_MS = 2000;
 // After a run that ran out of retries, the clock check waits this long before it tries again.
 const FAILED_RUN_BACKOFF_MS = 60 * 1000;
+// An answer can be off by half its round trip. Slower than this (e.g. a busy app start): sync again at the next clock
+// check, at most MAX_ROUGH_RESYNCS times, because a network that stays slow gives no better time.
+const ROUGH_ROUND_TRIP_MS = 2000;
+const MAX_ROUGH_RESYNCS = 3;
 
 // The server time at the last sync. From there the clock runs on performance.now(), so a device clock change can't
 // move the time sent to the server.
-let lastSync: { serverTime: number; perf: number; wall: number } | undefined;
+let lastSync: { serverTime: number; perf: number; wall: number; roundTrip: number } | undefined;
+// Syncs started because the last one was rough, since the last good one.
+let roughResyncs = 0;
 // True once a sync finished (with or without success, or with no session to sync for): timers then run on the device
 // clock instead of waiting forever.
 let globalSyncAttempted = false;
@@ -43,6 +50,9 @@ let needsResync = false;
 
 export const getServerNow = (): number =>
   Math.floor(lastSync ? lastSync.serverTime + performance.now() - lastSync.perf : Date.now());
+
+/** The server's "now" in the device time zone. */
+export const serverMoment = () => moment(getServerNow());
 
 /** auth/time needs a tenant: a signed-in user, a guest session or a chosen academy. Without one it is not called. */
 export async function canSyncServerTime(): Promise<boolean> {
@@ -75,7 +85,8 @@ const requestServerTime = async () => {
   // went on) would be counted again by rebaseAfterSleep: the answer is too old to tell the time.
   if (roundTrip > timeoutMs || wallRoundTrip - roundTrip > DRIFT_LIMIT_MS)
     throw new Error('Server time arrived too late');
-  lastSync = { serverTime: serverTime - roundTrip / 2, perf, wall };
+  lastSync = { serverTime: serverTime - roundTrip / 2, perf, wall, roundTrip };
+  if (roundTrip <= ROUGH_ROUND_TRIP_MS) roughResyncs = 0;
   needsResync = false;
 };
 
@@ -152,7 +163,7 @@ const checkDrift = () => {
   needsResync = true;
   lastSync =
     drift > 0 && mayHaveSlept
-      ? { serverTime: lastSync.serverTime + wallElapsed, perf: performance.now(), wall: Date.now() }
+      ? { ...lastSync, serverTime: lastSync.serverTime + wallElapsed, perf: performance.now(), wall: Date.now() }
       : { ...lastSync, wall: lastSync.wall + drift };
 };
 
@@ -167,6 +178,10 @@ const checkClock = () => {
   if (pendingSync || performance.now() < retryNotBefore) return;
   // Never synced (e.g. offline at start): retry here too, after the failed-run backoff.
   if (needsResync || !lastSync) void doSync();
+  else if (lastSync.roundTrip > ROUGH_ROUND_TRIP_MS && roughResyncs < MAX_ROUGH_RESYNCS) {
+    roughResyncs++;
+    void doSync();
+  }
 };
 
 const handleAppStateChange = (state: AppStateStatus) => {

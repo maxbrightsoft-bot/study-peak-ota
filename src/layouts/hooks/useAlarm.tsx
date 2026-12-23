@@ -24,24 +24,54 @@ import useCountDownTimer from './useCountDownTimer'
 import { SubjectTimerResponse } from '@/utils/types'
 import { AlarmResponse } from '@/utils/types/alarm'
 import { AlarmType, TimerStatus } from '@/utils/enums'
-import { getErrorMessage, toast } from '@/utils/helpers'
+import {
+  AutoStopFailure,
+  canAutoStop,
+  getAlarmReload,
+  goesOnAfterEnd,
+  getErrorMessage,
+  isPast,
+  isRefused,
+  isRunning,
+  isSameAlarmRun,
+  parseUTC,
+  TIMER_REQUEST_TIMEOUT_MS,
+  toast
+} from '@/utils/helpers'
 import {
   ALARM_CHANGED_EVENT,
   DEFAULT_AUDIO_URL,
   STUDY_SYNC_CHANNEL_PREFIX
 } from '../configs/constants'
 import { isNewerRowVersion } from '@/utils/rowVersion'
+import { shareRequest } from '@/utils/shareRequest'
+import { getStudyScope } from '@/utils/studyScope'
 import { parsePayload } from '@/utils/pusherChannels'
 import { getDataStorage, setDataStorage, removeDataStorage } from '@/utils/storage'
 import { ToastExamStatus } from '../configs/enums'
 import { TOAST_EXAM_STATUS, BASE_URL } from '@/utils/constants'
 import useServerTime from '@/hooks/useServerTime'
+import useOnReconnect from '@/hooks/useOnReconnect'
+import useReloadUntilDone from './useReloadUntilDone'
 import { stopAudioToastSound } from '../partials/Alarm/audioToastController'
 
 const DEFAULT_ALARM_DURATION = 45
 const TOTAL_MILLISECONDS_IN_MINUTE = 60 * 1000
 const TOTAL_SECONDS_IN_TEN_MINUTES = 10 * 60
 const TOTAL_MILLISECONDS_IN_TEN_MINUTES = 1000 * TOTAL_SECONDS_IN_TEN_MINUTES
+
+const REQUEST_CONFIG = { timeout: TIMER_REQUEST_TIMEOUT_MS }
+
+// Shared: several screens use this hook at once, and the alarm must be stopped by one of them only.
+const autoStop: { isSending: boolean; failure?: AutoStopFailure } = { isSending: false }
+
+// Shared too: the student's pauses, resumes and stops that wait for an answer. The alarm may already be paused then, so no
+// screen may ring or stop it.
+let waitingActions = 0
+
+// Shared too: the run whose end notice was shown. It closes by itself, so the stop that follows must not hide it.
+let endNoticeRun: string | undefined
+const getRunKey = (alarm: AlarmResponse) => `${alarm.id}|${parseUTC(alarm.startTime)}`
 
 const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: boolean) => {
   const { t } = useTranslation()
@@ -53,13 +83,19 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
   const unsubscribeChannelSafe = useAuthStore(state => state.unsubscribeChannelSafe)
   const alarmRef = useRef<AlarmResponse | null>(alarm)
   alarmRef.current = alarm
+  // The alarm on screen now, also after this screen closed.
+  const shownAlarm = () => useAuthStore.getState().alarm
   const handleUpdateAlarmRef = useRef<((data: AlarmResponse, isGet?: boolean) => void) | undefined>(undefined)
   const [alarmDuration, setAlarmDuration] = useState(DEFAULT_ALARM_DURATION)
   const [loadingItem, setLoadingItem] = useState(false)
+  // The student's pause, resume or stop is waiting: until the server answers, the alarm still runs there.
+  const [keepsCounting, setKeepsCounting] = useState(false)
   const [isFetching, setFetching] = useState(false)
+  // The scope a load is waiting for: it must not hold back the load of another academy.
+  const fetchingRef = useRef<string | undefined>(undefined)
   const [speaker, setSpeaker] = useState(true)
   const stoppingRef = useRef(false)
-  const { getServerNow } = useServerTime();
+  const { getServerNow, synced, isClockUnsure } = useServerTime();
 
   const [selectedTimer, setSelectedTimer] = useState<{
     timer: SubjectTimerResponse
@@ -73,12 +109,15 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
 
   const startAudio = useRef(false)
   const tenMinAudio = useRef(false)
-  const endAudio = useRef(false)
 
   const fetchedRef = useRef<string | null | undefined>(undefined)
+  const attemptedRef = useRef(false)
 
   const academyDomain = user?.academyDomain?.toLowerCase?.() ?? ''
   const onAcademy = academyDomain || user?.isLearningSpace
+  const scope = getStudyScope(user)
+  // False when the student signed out or changed academy while a request was on its way.
+  const isCurrentScope = () => getStudyScope(useAuthStore.getState().user) === scope
 
   useEffect(() => {
     return () => {
@@ -100,7 +139,6 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
   const resetAudioFlags = () => {
     startAudio.current = false
     tenMinAudio.current = false
-    endAudio.current = false
   }
 
   const stopCurrentAudio = async () => {
@@ -123,7 +161,16 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
   }
 
   const handleUpdateAlarm = (data: AlarmResponse, isGet?: boolean) => {
+    // A late answer: the alarm changed again meanwhile, e.g. on another device.
+    const current = shownAlarm()
+    if (current?.id === data.id && isNewerRowVersion(current.rowVersion, data.rowVersion)) return
     setAlarm(data)
+
+    // Its real end rings again.
+    if (endNoticeRun === getRunKey(data) && goesOnAfterEnd(current, data)) {
+      endNoticeRun = undefined
+      void removeDataStorage(TOAST_EXAM_STATUS)
+    }
 
     if (data.status === TimerStatus.Started || data.status === TimerStatus.Paused) {
       setAlarmDuration((data.duration ?? 0) / TOTAL_MILLISECONDS_IN_MINUTE)
@@ -138,7 +185,8 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
     }
 
     if (data.status === TimerStatus.Stopped) {
-      void resetEverything()
+      if (endNoticeRun === getRunKey(data)) resetAudioFlags()
+      else void resetEverything()
     }
   }
 
@@ -211,8 +259,9 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
     }
 
     if (remainSeconds <= 0) {
-      if (endAudio.current) return
-      endAudio.current = true
+      // Once per run: the stop clears the flags while another screen may still count.
+      if (endNoticeRun === getRunKey(currentAlarm)) return
+      endNoticeRun = getRunKey(currentAlarm)
       await showAudioPopup(0, ToastExamStatus.End, currentAlarm)
     }
   }
@@ -230,6 +279,13 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
     setIsOpenTimerDialog(false)
   }
 
+  // The server may have done it although no answer came: take its state, without holding the buttons for it.
+  const handleActionError = (error: unknown, messageKey: string) => {
+    if (!isCurrentScope()) return
+    toast.error(t(messageKey, { message: getErrorMessage(t, error) }))
+    void reloadUntilDone()
+  }
+
   const handleStartSelectedSubjectAlarm = async (enable: boolean, duration?: number, subject?: SubjectTimerResponse, startTime?: number, skipPreAlarm?: boolean) => {
     const currentTimer = duration && subject && startTime ? { duration, timer: subject } : selectedTimer
     if (!currentTimer) return
@@ -243,21 +299,19 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
         type: AlarmType.Subject,
         speakerMode: enable,
         subjectId: currentTimer.timer.id,
-        startTime: duration && subject && startTime ? startTime : moment().utc().valueOf()
-      })
+        startTime: duration && subject && startTime ? startTime : getServerNow()
+      }, REQUEST_CONFIG)
+      if (!isCurrentScope()) return
       handleUpdateAlarm(res.data)
       await resetEverything()
       if (!skipPreAlarm) {
         await handleShowAudioToast(currentTimer.duration * 60, true, res.data)
       }
     } catch (error) {
-      toast.error(
-        t("failed_to_start_the_alarm", {
-          message: getErrorMessage(t, error)
-        })
-      )
+      handleActionError(error, "failed_to_start_the_alarm")
+    } finally {
+      setLoadingItem(false)
     }
-    setLoadingItem(false)
   }
 
   const handleStartAlarm = async (
@@ -282,7 +336,8 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
         speakerMode: speaker,
         subjectId: subject?.id,
         startTime: moment(nowTime).utc().valueOf()
-      })
+      }, REQUEST_CONFIG)
+      if (!isCurrentScope()) return
 
       handleUpdateAlarm(res.data)
       await resetEverything()
@@ -290,9 +345,7 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
         await handleShowAudioToast(duration * 60, true, res.data)
       }
     } catch (error) {
-      t("failed_to_start_the_alarm", {
-        message: getErrorMessage(t, error)
-      })
+      handleActionError(error, "failed_to_start_the_alarm")
     } finally {
       setLoadingItem(false)
     }
@@ -305,10 +358,16 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
       await dismissAudioToast()
     }
 
-    if (!currentAlarm || currentAlarm.status === TimerStatus.Stopped || noAction || stoppingRef.current) return
+    // Without an id the student never had an alarm.
+    if (!currentAlarm?.id || currentAlarm.status === TimerStatus.Stopped || noAction || stoppingRef.current) return
+
+    if (isAutoFinish && autoStop.isSending) return
 
     stoppingRef.current = true
+    if (isAutoFinish) autoStop.isSending = true
     setLoadingItem(true)
+    setKeepsCounting(!isAutoFinish)
+    if (!isAutoFinish) waitingActions++
     try {
       const pause = onAcademy ? pauseStudentAlarmApi : pauseSuperStudentAlarmApi
       const nowTime = getServerNow()
@@ -317,19 +376,26 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
         status: TimerStatus.Stopped,
         stopTime: moment(nowTime).utc().valueOf(),
         rowVersion: currentAlarm.rowVersion
-      })
+      }, REQUEST_CONFIG)
+      if (!isCurrentScope()) return
 
       await removeDataStorage(TOAST_EXAM_STATUS)
       handleUpdateAlarm(res.data)
       setAudioPopupProps(null)
     } catch (error: any) {
-      if (error?.response?.status === 409) {
-        getAlarm()
-      } else {
-        toast.error(getErrorMessage(t, error))
+      if (isAutoFinish) {
+        autoStop.failure = { rowVersion: currentAlarm.rowVersion, at: performance.now() }
       }
+      if (!isCurrentScope()) return
+      // An automatic stop never shows an error: it goes again later, nothing for the student to do.
+      if (!isAutoFinish && error?.response?.status !== 409) toast.error(getErrorMessage(t, error))
+      // The server may have done it although no answer came. An exam closes its screen right after this stop.
+      if (!isAutoFinish || isRefused(error)) void reloadUntilDone(true)
     } finally {
+      if (isAutoFinish) autoStop.isSending = false
+      else waitingActions--
       setLoadingItem(false)
+      setKeepsCounting(false)
       stoppingRef.current = false
     }
   }
@@ -351,10 +417,11 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
         id: currentAlarm.id,
         speakerMode: next,
         rowVersion: currentAlarm.rowVersion
-      })
+      }, REQUEST_CONFIG)
 
-      handleUpdateAlarm(res.data)
+      if (isCurrentScope()) handleUpdateAlarm(res.data)
     } catch {
+      if (!isCurrentScope()) return
       setSpeaker(!next)
       if (soundRef.current) {
         soundRef.current.muted = next
@@ -368,6 +435,8 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
     if (isPaused) soundRef.current?.pauseAsync()
     const nowTime = getServerNow()
     setLoadingItem(true)
+    setKeepsCounting(true)
+    waitingActions++
     try {
       const pause = onAcademy
         ? pauseStudentAlarmApi
@@ -377,40 +446,56 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
         status: isPaused ? TimerStatus.Started : TimerStatus.Paused,
         pauseTime: !isPaused ? moment(nowTime).utc().valueOf() : 0,
         rowVersion: alarm.rowVersion
-      })
-      handleUpdateAlarm(res.data)
+      }, REQUEST_CONFIG)
+      if (isCurrentScope()) handleUpdateAlarm(res.data)
     } catch (error) {
-      toast.error(
-        t(
-          isPaused
-            ? "failed_to_start_the_alarm"
-            : "failed_to_pause_the_alarm",
-          { message: getErrorMessage(t, error) }
-        )
-      )
+      handleActionError(error, isPaused ? "failed_to_start_the_alarm" : "failed_to_pause_the_alarm")
     }
+    waitingActions--
     setLoadingItem(false)
+    setKeepsCounting(false)
   }
 
-  const getAlarm = async () => {
-    if (!user?.superId || isFetching) return
+  // force: reload although the alarm was fetched before, without a toast when it fails.
+  // isFresh: not the answer of a request another screen sent before. Answers whether the server's state was taken.
+  const getAlarm = async (force?: boolean, isFresh?: boolean): Promise<boolean> => {
+    if (!user?.superId || fetchingRef.current === scope) return false
 
-    if (((onAcademy && fetchedRef.current === academyDomain) || (!onAcademy && fetchedRef.current === null)) && !open)
-      return
-    setFetching(true)
+    if (!force && ((onAcademy && fetchedRef.current === academyDomain) || (!onAcademy && fetchedRef.current === null)) && !open)
+      return true
+    fetchingRef.current = scope
+    attemptedRef.current = true
+    // The loading cover takes every tap, so a background reload must not show it.
+    if (!force) setFetching(true)
     try {
-      const res = onAcademy ? await getAlarmApi() : await getSuperAdminAlarmApi()
+      const load = onAcademy ? getAlarmApi : getSuperAdminAlarmApi
+      let res = force && !isFresh
+        ? await shareRequest(`alarm|${scope}`, () => load(REQUEST_CONFIG))
+        : await load(REQUEST_CONFIG)
+      // "No alarm" has no version to compare: it may be older than the student's first alarm, so ask once more.
+      if (isCurrentScope() && shownAlarm()?.id && !res.data.id) res = await load(REQUEST_CONFIG)
+      // Another student or academy: this state is no longer wanted.
+      if (!isCurrentScope()) return true
 
       fetchedRef.current = onAcademy ? academyDomain : null
-      handleUpdateAlarm(res.data, true)
+      const reload = getAlarmReload(shownAlarm(), res.data)
+      // A background reload must not reset the minutes the student is picking, or hide another screen's toast.
+      if (reload === 'idle' && force) setAlarm(res.data)
+      else if (reload !== 'stale') handleUpdateAlarm(res.data, reload !== 'newRun')
+      return true
     } catch (error) {
-      toast.error(getErrorMessage(t, error))
+      if (!force && isCurrentScope()) toast.error(getErrorMessage(t, error))
+      return !isCurrentScope()
     } finally {
-      setFetching(false)
+      if (fetchingRef.current === scope) {
+        fetchingRef.current = undefined
+        setFetching(false)
+      }
     }
   }
 
   handleUpdateAlarmRef.current = handleUpdateAlarm
+  const reloadUntilDone = useReloadUntilDone(() => getAlarm(true, true))
 
   useEffect(() => {
     if (!pusher || !user?.superId) return
@@ -423,9 +508,9 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
       // only a plain update of the same run keeps the audio flags; a restart resets them
       handleUpdateAlarmRef.current?.(
         payload,
-        current?.id === payload.id &&
+        !!current &&
           current.status === payload.status &&
-          current.startTime === payload.startTime
+          isSameAlarmRun(current, payload)
       )
     }
     const getEventHandlers = () => [
@@ -437,21 +522,54 @@ const useAlarm = (open: boolean, timers: SubjectTimerResponse[], noAction?: bool
     }
   }, [pusher, user?.superId])
 
+  // Not while an action waits, or when its answer is not drawn yet: the next count rings.
+  const canFinish = () => !waitingActions && shownAlarm() === alarm
+
   const remainTime = useCountDownTimer({
-    isLoading: loadingItem,
+    isLoading: loadingItem && !keepsCounting,
     runningTime: alarm?.totalRunningTime ?? 0,
     duration: alarm?.duration ?? 0,
     startTime: alarm?.startTime,
     lastResumeTime: alarm?.lastResumeTime,
     status: alarm?.status,
-    onFinish: () => handleStopAlarm(null, true),
-    playAudio: handleShowAudioToast
+    playAudio: (...args) => {
+      if (canFinish()) void handleShowAudioToast(...args)
+    }
   })
+
+  // Stops the alarm once the server time passes its expiry; after a failed stop, canAutoStop spaces the retries.
+  useEffect(() => {
+    if (!synced || loadingItem || noAction || alarm?.status !== TimerStatus.Started) return
+    let timeout: ReturnType<typeof setTimeout>
+    const check = () => {
+      if (
+        !autoStop.isSending &&
+        canFinish() &&
+        !isClockUnsure() &&
+        isPast(alarm.expiryTime, getServerNow()) &&
+        canAutoStop(autoStop.failure, alarm.rowVersion, performance.now())
+      ) {
+        // The count may not have reached 0 yet, e.g. after a sleep: tell the student here too.
+        void handleShowAudioToast(0)
+        handleStopAlarm(null, true)
+      }
+      timeout = setTimeout(check, 1000)
+    }
+    check()
+    return () => clearTimeout(timeout)
+  }, [synced, loadingItem, noAction, onAcademy, alarm])
+
+  // The alarm may have changed on another device meanwhile, and a failed stop may go again at once.
+  useOnReconnect(() => {
+    autoStop.failure = undefined
+    const isShown = !!alarmRef.current && isRunning(alarmRef.current)
+    if (attemptedRef.current || isShown) void getAlarm(true)
+  }, !noAction && !!user?.superId)
 
   const isAlarmRunning = alarm?.status === TimerStatus.Started
 
   const alarmClockProps: AlarmClockTabProps = {
-    getAlarm,
+    getAlarm: async () => void (await getAlarm()),
     isLoading: isFetching || loadingItem,
     isPlaying: alarm?.status === TimerStatus.Started || alarm?.status === TimerStatus.Paused,
     alarmProps: {

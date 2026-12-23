@@ -24,14 +24,34 @@ import {
 } from "../configs/constants"
 import { sortTimersBySubject } from "../configs/fn"
 import { isNewerRowVersion } from "@/utils/rowVersion"
+import { shareRequest } from "@/utils/shareRequest"
+import { getStudyScope } from "@/utils/studyScope"
 import { parsePayload } from "@/utils/pusherChannels"
 import useAuthStore from "@/store/useAuthStore"
 import { TimerStatus } from "@/utils/enums"
-import { getCountTime, getErrorMessage, toast } from "@/utils/helpers"
+import {
+    applyTimerAnswer,
+    AutoStopFailure,
+    canAutoStop,
+    getCountTime,
+    getErrorMessage,
+    isOlderTimerList,
+    isPast,
+    isRefused,
+    TIMER_REQUEST_TIMEOUT_MS,
+    toast
+} from "@/utils/helpers"
 import { DATE_TIME_MIN_VALUE } from "@/utils/constants"
 import { useTranslation } from "react-i18next"
 import { removeDataStorage, setDataStorage } from "@/utils/storage"
 import useServerTime from "@/hooks/useServerTime"
+import useOnReconnect from "@/hooks/useOnReconnect"
+import useReloadUntilDone from "./useReloadUntilDone"
+
+const REQUEST_CONFIG = { timeout: TIMER_REQUEST_TIMEOUT_MS }
+
+// Shared: several screens use this hook at once.
+const autoStop: { isSending: boolean; failure?: AutoStopFailure } = { isSending: false }
 
 const useTimers = (open: boolean, handleToggle: () => void) => {
     const user = useAuthStore(state => state.user)
@@ -48,6 +68,9 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
     const saveIntervalRef = useRef<NodeJS.Timeout | null>(null)
     const timerIntervalRef = useRef<NodeJS.Timeout | null>(null)
     const fetchedRef = useRef<string | null | undefined>(undefined)
+    const attemptedRef = useRef(false)
+    // The scope a load is waiting for: it must not hold back the load of another academy.
+    const fetchingRef = useRef<string | undefined>(undefined)
     const { t } = useTranslation()
     const timersRef = useRef<SubjectTimerResponse[]>(timers)
     timersRef.current = timers
@@ -55,8 +78,9 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
         page?: number,
         isLoadMore?: boolean,
         force?: boolean,
-        isRetry?: boolean
-    ) => Promise<void>) | undefined>(undefined)
+        isRetry?: boolean,
+        isSilent?: boolean
+    ) => Promise<boolean>) | undefined>(undefined)
 
     const [loadingItem, setLoadingItem] = useState(false)
     const [isFetching, setFetching] = useState(false)
@@ -64,10 +88,13 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
     const [hasMore, setHasMore] = useState(true)
     const pageSize = 15;
     const [openTimeUpdateDialog, setOpenTimeUpdateDialog] = useState<SubjectTimerResponse>()
-    const { getServerNow } = useServerTime();
+    const { getServerNow, synced, syncAttempted, isClockUnsure } = useServerTime();
 
     const academyDomain = user?.academyDomain?.toLowerCase?.() ?? ""
     const onAcademy = academyDomain || user?.isLearningSpace
+    const scope = getStudyScope(user)
+    // False when the student signed out or changed academy while a request was on its way.
+    const isCurrentScope = () => getStudyScope(useAuthStore.getState().user) === scope
 
     const handleChangeTime = (data: SubjectTimerResponse, time: number) => {
         if (!user?.superId) return
@@ -89,30 +116,53 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
         handleToggle()
     }
 
-    const handleStopTimer = async (data: SubjectTimerResponse) => {
+    // The list on screen now: the next page can come while a request is on its way.
+    const currentTimers = () => useAuthStore.getState().timers
+
+    // False when the answer is older than the screen: the running timer must then stay as it is too.
+    const showTimerAnswer = (shown: SubjectTimerResponse[], answer: SubjectTimerResponse) => {
+        const newTimers = applyTimerAnswer(shown, answer)
+        setTimers(sortTimersBySubject(newTimers))
+        return newTimers !== shown
+    }
+
+    const stopTimer = async (data: SubjectTimerResponse, isAuto: boolean) => {
         if (parentViewMode?.isActive) return
         const isActive = activeTimerId === data.id
         const isStarted = data.status === TimerStatus.Started
         const timerKey = `${TIMER_KEY}.${user?.superId}.${data.id}.${data.timerId}`
         const nowTime = getServerNow()
+        if (isAuto) autoStop.isSending = true
         setLoadingItem(true)
         try {
             const stop = onAcademy ? stopStudentSubjectApi : stopSuperStudentSubjectApi
             const res = await stop(data.id, data.timerId, {
                 stopTime: moment(nowTime).utc().valueOf(),
                 rowVersion: data.rowVersion
-            })
-            setTimers(sortTimersBySubject(timers.map(timer => timer.id === data.id ? res.data : timer)))
-            setActiveTimerId(isStarted && isActive ? undefined : data.id)
-            handleChangeTime(res.data, 0)
+            }, REQUEST_CONFIG)
+            if (!isCurrentScope()) return
+            if (showTimerAnswer(currentTimers(), res.data)) {
+                setActiveTimerId(isStarted && isActive ? undefined : data.id)
+                handleChangeTime(res.data, 0)
+            }
             await removeDataStorage(timerKey)
-        } catch (error) {
+        } catch (error: any) {
+            if (!isCurrentScope()) return
+            if (isAuto) {
+                autoStop.failure = { rowVersion: data.rowVersion, at: performance.now() }
+                // It goes again later, nothing for the student to do. A refusal: take the server's state.
+                if (isRefused(error)) void reloadUntilDone()
+                return
+            }
             toast.error(getErrorMessage(t, error))
-            getTimers(1, false, true, true)
+            // The server may have done it although no answer came.
+            void reloadUntilDone()
         } finally {
+            if (isAuto) autoStop.isSending = false
             setLoadingItem(false)
         }
     }
+    const handleStopTimer = (data: SubjectTimerResponse) => stopTimer(data, false)
 
     const handlePauseTimer = async (
         data: SubjectTimerResponse,
@@ -130,9 +180,10 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
                 pauseTime: data.pauseTime ?? moment(nowTime).utc().valueOf(),
                 timerId: data.timerId,
                 rowVersion: data.rowVersion
-            })
+            }, REQUEST_CONFIG)
+            if (!isCurrentScope()) return data
             if (updateState) {
-                setTimers(sortTimersBySubject(timers.map(i => i.id === data.id ? res.data : i)))
+                setTimers(sortTimersBySubject(applyTimerAnswer(currentTimers(), res.data)))
             }
             onSuccess?.(res.data)
             await removeDataStorage(timerKey)
@@ -148,7 +199,6 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
         timerData?: SubjectTimerResponse[],
         onError?: (error: any) => void
     ) => {
-        !exceptId && setLoadingItem(true)
         const tasks = (timerData ?? timers)
             .filter(i =>
                 i.status === TimerStatus.Started &&
@@ -156,9 +206,7 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
                 i.timerId
             )
             .map(i => handlePauseTimer(i, false, undefined, onError))
-        const paused = await Promise.all(tasks)
-        !exceptId && setLoadingItem(false)
-        return paused
+        return Promise.all(tasks)
     }
 
     const handleStartOrPauseTimer = async (
@@ -184,8 +232,10 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
         setLoadingItem(true)
         try {
             const pausedTimers = await handlePauseAllTimers(data.id)
-            const mergedTimers = timers.map(
-                i => pausedTimers.find(p => p.id === i.id) ?? i
+            if (!isCurrentScope()) return
+            const getMergedTimers = () => pausedTimers.reduce<SubjectTimerResponse[]>(
+                (list, paused) => applyTimerAnswer(list, paused),
+                currentTimers()
             )
             const nowTime = getServerNow()
 
@@ -193,7 +243,7 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
                 if (!isActive && !isPaused) {
                     setActiveTimerId(data.id)
                     setTimers(
-                        sortTimersBySubject(mergedTimers.map(timer =>
+                        sortTimersBySubject(getMergedTimers().map(timer =>
                             timer.id === data.id
                                 ? { ...timer, lastResumeTime: moment(nowTime).utc().toISOString() }
                                 : timer
@@ -206,60 +256,76 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
                         pauseTime: !isPaused ? moment(nowTime).utc().valueOf() : 0,
                         timerId: data.timerId,
                         rowVersion: data.rowVersion
-                    })
-                    setTimers(
-                        sortTimersBySubject(mergedTimers.map(timer =>
-                            timer.id === data.id ? res.data : timer
-                        ))
-                    )
-                    setActiveTimerId(isStarted && isActive ? undefined : data.id)
+                    }, REQUEST_CONFIG)
+                    if (!isCurrentScope()) return
+                    if (showTimerAnswer(getMergedTimers(), res.data))
+                        setActiveTimerId(isStarted && isActive ? undefined : data.id)
                 }
             } else {
                 const start = onAcademy ? startStudentSubjectTimerApi : startSuperStudentSubjectTimerApi
-                const res = await start(data.id)
+                const res = await start(data.id, REQUEST_CONFIG)
+                if (!isCurrentScope()) return
                 const timerSelected = res.data
 
+                const mergedTimers = getMergedTimers()
                 const exists = mergedTimers.some(t => t.id === data.id)
-                if (exists) {
-                    setTimers(sortTimersBySubject(mergedTimers.map(timer => timer.id === data.id ? timerSelected : timer)))
-                } else {
-                    setTimers(sortTimersBySubject([timerSelected, ...mergedTimers]))
+                if (!exists) setTimers(sortTimersBySubject([timerSelected, ...mergedTimers]))
+                if (!exists || showTimerAnswer(mergedTimers, timerSelected)) {
+                    setActiveTimerId(isStarted && isActive ? undefined : data.id)
+                    handleChangeTime(timerSelected, 0)
                 }
-                setActiveTimerId(isStarted && isActive ? undefined : data.id)
-                handleChangeTime(timerSelected, 0)
             }
 
             await removeDataStorage(timerKey)
         } catch (error) {
+            if (!isCurrentScope()) return
             toast.error(getErrorMessage(t, error))
-            getTimers(1, false, true, true)
+            // The server may have done it although no answer came.
+            void reloadUntilDone()
         } finally {
             setLoadingItem(false)
         }
     }
 
+    // isFresh: not the answer of a request another screen sent before. Answers whether the server's list was taken.
     const getTimers = async (
         page: number = 1,
         isLoadMore: boolean = false,
         force: boolean = false,
-        isRetry: boolean = false
-    ) => {
-        if (!user?.superId || isFetching) return
+        isRetry: boolean = false,
+        isSilent: boolean = false,
+        isFresh: boolean = false
+    ): Promise<boolean> => {
+        if (!user?.superId || fetchingRef.current === scope) return false
         if (
             !force &&
             ((onAcademy && fetchedRef.current === academyDomain) ||
                 (!onAcademy && fetchedRef.current === null)) &&
             !open && !isLoadMore
-        ) return
+        ) return true
 
+        let isDone = false
         let shouldRetry = false
+        // A background reload takes every page loaded so far at once: the running timer may be past the first one.
+        const pages = isSilent ? Math.max(1, Math.ceil(timersRef.current.length / pageSize)) : 1
+        const size = pages * pageSize
+        fetchingRef.current = scope
+        attemptedRef.current = true
         setFetching(true)
         try {
-            const res = onAcademy
-                ? await getStudentSubjectListApi(pageSize, page)
-                : await getSuperStudentSubjectListApi(pageSize, page)
-
-            const items: SubjectTimerResponse[] = res.data?.items ?? []
+            const load = async (): Promise<SubjectTimerResponse[]> => {
+                const getList = onAcademy ? getStudentSubjectListApi : getSuperStudentSubjectListApi
+                const send = (): Promise<{ data: any }> => getList(size, page, REQUEST_CONFIG)
+                const res = isSilent && !isFresh
+                    ? await shareRequest(`timers|${scope}|${size}|${page}`, send)
+                    : await send()
+                return res.data?.items ?? []
+            }
+            let items = await load()
+            // Ask once more, then take the answer as it is: a deleted timer always looks older than the screen.
+            if (isOlderTimerList(items, useAuthStore.getState().timers)) items = await load()
+            // Another student or academy: this list is no longer wanted.
+            if (!isCurrentScope()) return true
             fetchedRef.current = onAcademy ? academyDomain : null
 
             const newItems = items
@@ -275,29 +341,42 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
             const paused = await handlePauseAllTimers(activeId, newItems, () => {
                 pauseFailed = true
             })
+            if (!isCurrentScope()) return true
 
             const finalItems = newItems.map(i =>
                 paused.find(p => p.id === i.id) ?? i
             )
 
-            setTimers(sortTimersBySubject(isLoadMore ? [...timers, ...finalItems] : finalItems))
+            setTimers(sortTimersBySubject(isLoadMore ? [...useAuthStore.getState().timers, ...finalItems] : finalItems))
             if (!isLoadMore) {
                 setActiveTimerId(activeId)
             }
             
-            setHasMore(items.length === pageSize)
-            setCurrentPage(page)
+            setHasMore(items.length === size)
+            setCurrentPage(isSilent ? pages : page)
             shouldRetry = pauseFailed && !isRetry
+            isDone = true
         } catch (error) {
-            if (!isLoadMore) setTimers([])
-            toast.error(getErrorMessage(t, error))
+            if (!isCurrentScope()) return true
+            // A failed reload keeps the running list; only another academy's list must go. A forced reload can come
+            // before this hook's own first fetch (another screen loaded the list): the list is then current too.
+            const isCurrentList =
+                fetchedRef.current === (onAcademy ? academyDomain : null) ||
+                (force && fetchedRef.current === undefined)
+            if (!isLoadMore && !isCurrentList) setTimers([])
+            if (!isSilent) toast.error(getErrorMessage(t, error))
         } finally {
-            setFetching(false)
+            if (fetchingRef.current === scope) {
+                fetchingRef.current = undefined
+                setFetching(false)
+            }
         }
-        if (shouldRetry) await getTimers(1, false, true, true)
+        if (shouldRetry) await getTimers(1, false, true, true, isSilent)
+        return isDone
     }
 
     getTimersRef.current = getTimers
+    const reloadUntilDone = useReloadUntilDone(() => getTimers(1, false, true, true, true, true))
 
     useEffect(() => {
         if (!pusher || !user?.superId) return
@@ -306,7 +385,7 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
             const payload = parsePayload<SubjectTimerResponse>(raw)
             if (!payload?.id) return
             if (payload.isDeleted) {
-                getTimersRef.current?.(1, false, true, true)
+                getTimersRef.current?.(1, false, true, true, true)
                 return
             }
             const current = timersRef.current.find(i => i.id === payload.id)
@@ -353,19 +432,22 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
         try {
             const nowTime = getServerNow()
             const save = onAcademy ? saveStudentSubjectTimerApi : saveSuperStudentSubjectTimerApi
-            const res = await save(
-                selectedTimer.id,
-                selectedTimer.timerId,
-                { savedTime: moment(nowTime).utc().valueOf() }
+            const res = await shareRequest(
+                `check-in|${scope}|${selectedTimer.id}|${selectedTimer.timerId}|${selectedTimer.lastResumeTime}`,
+                () => save(
+                    selectedTimer.id,
+                    selectedTimer.timerId,
+                    { savedTime: moment(nowTime).utc().valueOf() },
+                    REQUEST_CONFIG
+                )
             )
             const timerResponse = res.data.data
-            setTimers(
-                sortTimersBySubject(timersRef.current.map(timer =>
-                    timer.id === selectedTimer.id
-                        ? timerResponse
-                        : timer
-                ))
-            )
+            if (!isCurrentScope()) return
+            const shown = currentTimers()
+            const newTimers = applyTimerAnswer(shown, timerResponse)
+            // Older than the screen: the timer was paused or resumed meanwhile.
+            if (newTimers === shown) return
+            setTimers(sortTimersBySubject(newTimers))
             if (
                 timerResponse.status !== TimerStatus.Started &&
                 useAuthStore.getState().activeTimerId === selectedTimer.id
@@ -407,12 +489,23 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
         parentViewMode?.isActive
     ])
 
+    // Check in first, so the server decides whether the timer had to pause, then take its state.
+    useOnReconnect(async () => {
+        autoStop.failure = undefined
+        if (!attemptedRef.current) return
+        await handleSaveTimer()
+        await getTimersRef.current?.(1, false, true, true, true)
+    }, !!user?.superId)
+
+    // The server time is known, or its sync gave up and the device clock is used.
+    const clockReady = synced || syncAttempted
+
     useEffect(() => {
         if (
             !selectedTimer ||
             selectedTimer.status !== TimerStatus.Started ||
             selectedTimer.id !== activeTimerId ||
-            loadingItem
+            !clockReady
         ) return
 
         const timerKey = `${TIMER_KEY}.${user?.superId}.${selectedTimer.id}.${selectedTimer.timerId}`
@@ -436,8 +529,9 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
                         ? lastResumeTime
                         : startTime
 
-                if (limitedReachedTime && moment.utc(limitedReachedTime).isBefore(moment.utc())) {
-                    handleStopTimer(selectedTimer)
+                if (synced && !isClockUnsure() && isPast(limitedReachedTime, nowTime)) {
+                    if (!loadingItem && !autoStop.isSending && canAutoStop(autoStop.failure, selectedTimer.rowVersion, performance.now()))
+                        stopTimer(selectedTimer, true)
                     return
                 }
 
@@ -473,15 +567,21 @@ const useTimers = (open: boolean, handleToggle: () => void) => {
         selectedTimer?.id,
         selectedTimer?.status,
         selectedTimer?.pauseTime,
+        selectedTimer?.startTime,
+        selectedTimer?.lastResumeTime,
+        selectedTimer?.duration,
+        selectedTimer?.rowVersion,
         activeTimerId,
         loadingItem,
-        parentViewMode?.isActive
+        parentViewMode?.isActive,
+        clockReady,
+        synced
     ])
 
     const isTimerRunning = timers.some(t => t.status === TimerStatus.Started)
 
     const studyTimerProps: StudyTimerTabProps = {
-        getTimers,
+        getTimers: async () => void (await getTimers()),
         isFetching,
         loadingItem,
         subjects: timers,

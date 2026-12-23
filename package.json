@@ -13,7 +13,8 @@
     "generate-splash": "react-native generate-bootsplash assets/splash_logo.svg --background=5F30AA --logo-width=180 --assets-output=assets/bootsplash"
   },
   "jest": {
-    "preset": "jest-expo"
+    "preset": "jest-expo",
+    "globalSetup": "./jest.globalSetup.js"
   },
   "dependencies": {
     "@expo/vector-icons": "~14.0.4",

@@ -10,7 +10,6 @@ interface Props {
     status?: TimerStatus;
     duration?: number;
     runningTime: number;
-    onFinish: () => void;
     playAudio: (time: number, start?: boolean) => void;
 }
 
@@ -24,15 +23,17 @@ const useCountDownTimer = (props: Props) => {
         status,
         duration,
         runningTime,
-        onFinish,
         playAudio,
     } = props;
     
 
     const [remainTime, setRemainTime] = useState<number>();
     const timeoutRef = useRef<NodeJS.Timeout | null>(null);
-    const finishedRef = useRef(false);
-    const { getServerNow } = useServerTime();
+    const playAudioRef = useRef(playAudio);
+    playAudioRef.current = playAudio;
+    const { getServerNow, synced, syncAttempted, isClockUnsure } = useServerTime();
+    // The server time is known, or its sync gave up and the device clock is used.
+    const clockReady = synced || syncAttempted;
 
     useEffect(() => {
         if (!duration || !startTime) {
@@ -49,10 +50,12 @@ const useCountDownTimer = (props: Props) => {
 
         if (status !== TimerStatus.Started) return;
 
-        finishedRef.current = false;
+        if (!clockReady) {
+            setRemainTime(undefined);
+            return;
+        }
 
         const tick = () => {
-            if (finishedRef.current) return;
             const serverNow = getServerNow();
 
             const remain = getRemainTimeFromMinutes(
@@ -67,15 +70,8 @@ const useCountDownTimer = (props: Props) => {
 
             const seconds = Math.floor(remain / ONE_SECOND);
 
-            if (seconds <= 0) {
-                finishedRef.current = true;
-                setRemainTime(0);
-                playAudio(0);
-                onFinish();
-                return;
-            }
-
-            playAudio(seconds);
+            // No sound on a time the server has not confirmed.
+            if (synced && !isClockUnsure()) playAudioRef.current(seconds);
             setRemainTime(seconds);
             timeoutRef.current = setTimeout(tick, ONE_SECOND);
         };
@@ -95,8 +91,8 @@ const useCountDownTimer = (props: Props) => {
         status,
         runningTime,
         isLoading,
-        playAudio,
-        onFinish,
+        synced,
+        clockReady,
     ]);
 
     return remainTime;

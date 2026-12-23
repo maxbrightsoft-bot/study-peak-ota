@@ -6,6 +6,7 @@ import {
 } from "./constants"
 import { TimerBase } from "./types"
 import moment from "moment"
+import { serverMoment } from "@/hooks/useServerTime"
 
 export const formatTime = (totalSeconds: number, t: any): string => {
     const hours = Math.floor(totalSeconds / TOTAL_SECONDS_IN_AN_HOUR)
@@ -83,7 +84,7 @@ export const getNextTimes = (date: moment.Moment, timeValue?: moment.Moment) => 
 }
 export const isNextTimeValid = (date: moment.Moment, timeValue?: moment.Moment) => {
     const endMoment = timeValue ? timeValue.clone().add(DEFAULT_TIME_IN_MINUTES + 1, "minutes") : date.clone().startOf("days").add(DEFAULT_TIME_IN_MINUTES + 1, "minutes")
-    if (moment().isBefore(endMoment)) return false;
+    if (serverMoment().isBefore(endMoment)) return false;
     return date.isSame(endMoment, "day")
 }
 

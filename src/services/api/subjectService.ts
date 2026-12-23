@@ -1,4 +1,4 @@
-import { BASE_URL, SUPER_ADMIN_BASE_URL } from "../../utils/constants";
+import { BASE_URL, NO_CACHE_HEADERS, SUPER_ADMIN_BASE_URL } from "../../utils/constants";
 import { getIdLinkAccount } from "@/utils/helpers";
 import { ResumeOrPauseRequest, SaveTimerRequest, StopTimerRequest, SubjectTimerSearchQuery, UpdateSubjectTimerInfoRequest, UpdateSubjectTimersInfoRequest, UpdateSubjectTimersInfoRequestContent } from "../../utils/types/subjects";
 import { api } from "./apiClient";
@@ -39,9 +39,11 @@ export const getSubjectListBaseApi = async (textSearch: string = "") =>
   });
 
 
-export const getStudentSubjectListApi = async (pageSize: number = 100, currentPage: number = 1) => {
+export const getStudentSubjectListApi = async (pageSize: number = 100, currentPage: number = 1, config?: { timeout: number }) => {
   const idLinkAccount = getIdLinkAccount();
   return api.get(`${SUBJECT_URL}/timers`, {
+    ...config,
+    headers: NO_CACHE_HEADERS,
     params: {
       sortColumnName: "SubjectTimer",
       sortColumnDirection: "DESC",
@@ -52,20 +54,22 @@ export const getStudentSubjectListApi = async (pageSize: number = 100, currentPa
   });
 };
 
-export const startStudentSubjectTimerApi = async (subjectId: number) =>
-  api.post(`${SUBJECT_URL}/${subjectId}/timers`);
+export const startStudentSubjectTimerApi = async (subjectId: number, config?: { timeout: number }) =>
+  api.post(`${SUBJECT_URL}/${subjectId}/timers`, undefined, config);
 
-export const pauseStudentSubjectApi = async (subjectId: number, data: ResumeOrPauseRequest) =>
-  api.put(`${SUBJECT_URL}/${subjectId}/timers`, data);
+export const pauseStudentSubjectApi = async (subjectId: number, data: ResumeOrPauseRequest, config?: { timeout: number }) =>
+  api.put(`${SUBJECT_URL}/${subjectId}/timers`, data, config);
 
-export const stopStudentSubjectApi = async (subjectId: number, timerId: number, data: StopTimerRequest) =>
-  api.post(`${SUBJECT_URL}/${subjectId}/timers/${timerId}`, data);
+export const stopStudentSubjectApi = async (subjectId: number, timerId: number, data: StopTimerRequest, config?: { timeout: number }) =>
+  api.post(`${SUBJECT_URL}/${subjectId}/timers/${timerId}`, data, config);
 
-export const saveStudentSubjectTimerApi = async (subjectId: number, timerId: number, data: SaveTimerRequest) =>
-  api.put(`${SUBJECT_URL}/${subjectId}/timers/${timerId}/save`, data);
+export const saveStudentSubjectTimerApi = async (subjectId: number, timerId: number, data: SaveTimerRequest, config?: { timeout: number }) =>
+  api.put(`${SUBJECT_URL}/${subjectId}/timers/${timerId}/save`, data, config);
 
-export const getSuperStudentSubjectListApi = async (pageSize: number = 100, currentPage: number = 1) =>
+export const getSuperStudentSubjectListApi = async (pageSize: number = 100, currentPage: number = 1, config?: { timeout: number }) =>
   api.get(`${ADMIN_SUBJECT_URL}/timers`, {
+    ...config,
+    headers: NO_CACHE_HEADERS,
     params: {
       sortColumnName: "SortOrder",
       pageSize,
@@ -73,23 +77,24 @@ export const getSuperStudentSubjectListApi = async (pageSize: number = 100, curr
     }
   });
 
-export const startSuperStudentSubjectTimerApi = async (subjectId: number) =>
-  api.post(`${ADMIN_SUBJECT_URL}/${subjectId}/timers`);
+export const startSuperStudentSubjectTimerApi = async (subjectId: number, config?: { timeout: number }) =>
+  api.post(`${ADMIN_SUBJECT_URL}/${subjectId}/timers`, undefined, config);
 
-export const pauseSuperStudentSubjectApi = async (subjectId: number, data: ResumeOrPauseRequest) =>
-  api.put(`${ADMIN_SUBJECT_URL}/${subjectId}/timers`, data);
+export const pauseSuperStudentSubjectApi = async (subjectId: number, data: ResumeOrPauseRequest, config?: { timeout: number }) =>
+  api.put(`${ADMIN_SUBJECT_URL}/${subjectId}/timers`, data, config);
 
-export const stopSuperStudentSubjectApi = async (subjectId: number, timerId: number, data: StopTimerRequest) =>
-  api.post(`${ADMIN_SUBJECT_URL}/${subjectId}/timers/${timerId}`, data);
+export const stopSuperStudentSubjectApi = async (subjectId: number, timerId: number, data: StopTimerRequest, config?: { timeout: number }) =>
+  api.post(`${ADMIN_SUBJECT_URL}/${subjectId}/timers/${timerId}`, data, config);
 
-export const saveSuperStudentSubjectTimerApi = async (subjectId: number, timerId: number, data: SaveTimerRequest) =>
-  api.put(`${ADMIN_SUBJECT_URL}/${subjectId}/timers/${timerId}/save`, data);
+export const saveSuperStudentSubjectTimerApi = async (subjectId: number, timerId: number, data: SaveTimerRequest, config?: { timeout: number }) =>
+  api.put(`${ADMIN_SUBJECT_URL}/${subjectId}/timers/${timerId}/save`, data, config);
 
-export const getTimerByIdApi = (subjectId: number, id: number) => api.get(`${SUBJECT_URL}/${subjectId}/timers/${id}`)
-export const getSuperTimerByIdApi = (subjectId: number, id: number) => api.get(`${ADMIN_SUBJECT_URL}/${subjectId}/timers/${id}`)
+export const getTimerByIdApi = (subjectId: number, id: number) => api.get(`${SUBJECT_URL}/${subjectId}/timers/${id}`, { headers: NO_CACHE_HEADERS })
+export const getSuperTimerByIdApi = (subjectId: number, id: number) => api.get(`${ADMIN_SUBJECT_URL}/${subjectId}/timers/${id}`, { headers: NO_CACHE_HEADERS })
 export const updateTimerByIdApi = (subjectId: number, id: number, data: UpdateSubjectTimerInfoRequest) => api.put(`${SUBJECT_URL}/${subjectId}/timers/${id}/info`, data)
 export const updateSuperTimerByIdApi = (subjectId: number, id: number, data: UpdateSubjectTimerInfoRequest) => api.put(`${ADMIN_SUBJECT_URL}/${subjectId}/timers/${id}/info`, data)
 export const getTimersApi = (subjectId: number, searchQuery: SubjectTimerSearchQuery) => api.get(`${SUBJECT_URL}/${subjectId}/timers`, {
+  headers: NO_CACHE_HEADERS,
   params: {
     ...searchQuery,
     recordsMatchTime: true,
@@ -98,6 +103,7 @@ export const getTimersApi = (subjectId: number, searchQuery: SubjectTimerSearchQ
   }
 })
 export const getSuperTimersApi = (subjectId: number, searchQuery: SubjectTimerSearchQuery) => api.get(`${ADMIN_SUBJECT_URL}/${subjectId}/timers`, {
+  headers: NO_CACHE_HEADERS,
   params: {
     ...searchQuery,
     recordsMatchTime: true,

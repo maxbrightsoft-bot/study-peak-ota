@@ -1,6 +1,7 @@
 import React, { FC, useMemo } from 'react'
 import { View, Text, StyleSheet, Pressable } from 'react-native'
 import moment from 'moment'
+import { serverMoment } from '@/hooks/useServerTime'
 import { useTranslation } from 'react-i18next'
 
 import { SubjectTimerResponse } from '../../../utils/types'
@@ -20,7 +21,7 @@ interface Props {
 const TimeLineTabs: FC<Props> = ({ value, data, seconds, activeTimerId, selectedDate, onChange }) => {
   const { t } = useTranslation()
 
-  const today = moment()
+  const today = serverMoment()
   const isToday = today.isSame(selectedDate, 'day')
   const date = selectedDate?.format(t('date_format'))
 

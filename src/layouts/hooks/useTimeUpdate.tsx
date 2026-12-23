@@ -1,6 +1,7 @@
 import { t } from "i18next"
 import _ from "lodash"
 import moment from "moment"
+import { serverMoment } from "@/hooks/useServerTime"
 import { useState, useRef, useMemo, useEffect } from "react"
 
 import { formatTime, getTime } from "../configs/fn"
@@ -20,7 +21,7 @@ const useTimeUpdate = (
     const [currentTimeLines, setCurrentTimeLines] = useState<Timer[]>([])
     const [loading, setIsLoading] = useState<boolean>(false)
     const [value, setValue] = useState<number>(0)
-    const today = moment()
+    const today = serverMoment()
     const [selectedDate, setSelectedDate] = useState<moment.Moment>()
     const user = useAuthStore(state => state.user)
     const setLoading = useAuthStore(state => state.setLoading)
@@ -202,7 +203,7 @@ const useTimeUpdate = (
     }
 
     const handleChangeDate = (newValue: moment.Moment | null) => {
-        setSelectedDate(newValue ?? moment())
+        setSelectedDate(newValue ?? serverMoment())
     }
     useEffect(() => {
         if (value === 1) setSelectedDate(today)

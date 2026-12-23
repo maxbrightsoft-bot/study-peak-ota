@@ -20,14 +20,11 @@ const useInactiveWarning = (
   ) => void
 ) => {
   const { t } = useTranslation();
-  const { getServerNow } = useServerTime();
 
   const [showWarning, setShowWarning] =
     useState<boolean>(false);
 
-  const lastActiveRef = useRef<moment.Moment>(
-    moment()
-  );
+  const lastActiveRef = useRef<number>(performance.now());
   const intervalRef = useRef<NodeJS.Timeout | null>(
     null
   );
@@ -49,11 +46,7 @@ const useInactiveWarning = (
   };
 
   const checkTime = async () => {
-    const nowTime = getServerNow();
-    const diff = moment(nowTime).diff(
-      lastActiveRef.current,
-      'milliseconds'
-    );
+    const diff = performance.now() - lastActiveRef.current;
 
     const shouldWarn =
       diff >= INACTIVITY_LIMIT &&
@@ -79,8 +72,7 @@ const useInactiveWarning = (
   };
 
   const resetTimer = useCallback(() => {
-    const nowTime = getServerNow();
-    lastActiveRef.current = moment(nowTime);
+    lastActiveRef.current = performance.now();
     setShowWarning(false);
     stopWarning();
 

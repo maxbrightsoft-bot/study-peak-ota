@@ -1,5 +1,5 @@
 import { api } from '@/services'
-import { BASE_URL } from '@/utils/constants'
+import { BASE_URL, NO_CACHE_HEADERS } from '@/utils/constants'
 import {
   StudyTimerMyCloseRequest,
   StudyTimerMyGoalUpdateRequest,
@@ -10,10 +10,10 @@ import {
 const MY_URL = `${BASE_URL}/api/study-timer/me`
 
 export const getMySummaryApi = (q: { from: string; to: string; tz: string }) =>
-  api.get(`${MY_URL}/summary`, { params: q })
+  api.get(`${MY_URL}/summary`, { params: q, headers: NO_CACHE_HEADERS })
 
 export const getMyDayApi = (q: { date: string; tz: string }) =>
-  api.get(`${MY_URL}/day`, { params: q })
+  api.get(`${MY_URL}/day`, { params: q, headers: NO_CACHE_HEADERS })
 
 export const getMyMessagesApi = (q: StudyTimerMyMessagesQuery) =>
   api.get(`${MY_URL}/messages`, { params: q })

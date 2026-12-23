@@ -9,6 +9,7 @@ import {
   Platform } from "react-native";
 import { useTranslation } from "react-i18next";
 import moment from "moment";
+import { serverMoment } from "@/hooks/useServerTime";
 import DateTimePickerModal from "react-native-modal-datetime-picker";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -117,7 +118,7 @@ const TimeUpdateDialog: FC<TimeUpdateDialogProps> = ({
     const cur = currentTimeLines[index]
     const curStoppedStr = (cur.stoppedAt && cur.stoppedAt !== DATE_TIME_MIN_VALUE) ? cur.stoppedAt : ((cur.lastPauseTime && cur.lastPauseTime !== DATE_TIME_MIN_VALUE) ? cur.lastPauseTime : cur.startTime);
     const minStartTime = moment.utc(curStoppedStr).local()
-    const maxEndTime = index === currentTimeLines.length - 1 ? moment() : moment.utc(currentTimeLines[index + 1].startTime).local()
+    const maxEndTime = index === currentTimeLines.length - 1 ? serverMoment() : moment.utc(currentTimeLines[index + 1].startTime).local()
     setAddTimerState({ index, position: "below", anchorTimer: cur, minStartTime, maxEndTime })
   }
 
@@ -204,7 +205,7 @@ const TimeUpdateDialog: FC<TimeUpdateDialogProps> = ({
                       const getGapAfter = () => {
                         const stoppedTime = (item.stoppedAt && item.stoppedAt !== DATE_TIME_MIN_VALUE) ? item.stoppedAt : ((item.lastPauseTime && item.lastPauseTime !== DATE_TIME_MIN_VALUE) ? item.lastPauseTime : undefined);
                         if (item.status === 1 || !stoppedTime) return 0;
-                        if (index === currentTimeLines.length - 1) return moment().diff(moment.utc(stoppedTime), "milliseconds");
+                        if (index === currentTimeLines.length - 1) return serverMoment().diff(moment.utc(stoppedTime), "milliseconds");
                         const next = currentTimeLines[index + 1];
                         return moment.utc(next.startTime).diff(moment.utc(stoppedTime), "milliseconds");
                       };
@@ -264,7 +265,7 @@ const TimeUpdateDialog: FC<TimeUpdateDialogProps> = ({
         <DateTimePickerModal
           isVisible={showDatePicker}
           date={new Date(selectedDate)}
-          maximumDate={new Date()}
+          maximumDate={serverMoment().toDate()}
           mode="date"
           onConfirm={(date) => {
             setShowDatePicker(false);

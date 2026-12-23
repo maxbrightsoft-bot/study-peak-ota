@@ -24,6 +24,8 @@ export const LEARNING_SPACE = "LEARNING_SPACE"
 export const AcademyHeaders = "Academy-Headers"
 export const AcceptNoAcademy = "AcceptNoAcademy"
 export const NoAcademyHeaders = "Accept-No-Academy"
+// For a GET whose answer must come from the server: Android uses a kept answer again after the device clock moves back.
+export const NO_CACHE_HEADERS = { "Cache-Control": "no-cache" }
 export const LANGUAGE = "LANGUAGE"
 export const REDIRECT_URL = "REDIRECT_URL"
 export const DefaultErrorMessage = 'an_unexpected_error_has_occurred'

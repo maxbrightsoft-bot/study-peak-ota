@@ -1,6 +1,6 @@
-import React, { FC, useEffect, useMemo, useState } from 'react';
+import React, { FC, useMemo, useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
-import moment from 'moment';
+import { getServerNow } from '@/hooks/useServerTime';
 import { useTranslation } from 'react-i18next';
 import { getDisplayTime } from '../../configs/fn';
 import { palette } from '@/theme/colors'; // Đảm bảo đường dẫn đúng
@@ -10,6 +10,7 @@ import { ScaledSheet, ms } from 'react-native-size-matters';
 import { ConfirmDialog } from '@/components/ModalBase/ConfirmDialog';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { DATE_TIME_MIN_VALUE } from '@/utils/constants';
+import { isSameLocalDay } from '@/utils/helpers';
 import { Menu, Button } from 'react-native-paper';
 
 interface Props {
@@ -32,7 +33,6 @@ const TimerItem: FC<Props> = ({
   onEditTimer,
 }) => {
   const { t } = useTranslation();
-  const [isPausedSameToday, setPausedSameToday] = useState(false);
   const [menuVisible, setMenuVisible] = useState(false);
   const [confirmVisible, setConfirmVisible] = useState(false);
 
@@ -46,18 +46,16 @@ const TimerItem: FC<Props> = ({
     [data.id, data.status, data.duration, seconds, activeTimerId, t]
   );
 
-  useEffect(() => {
-    setPausedSameToday(
-      data.status === TimerStatus.Paused && moment.utc(data.lastPauseTime).isSame(moment(), 'day')
-    );
-  }, [data.status, data.lastPauseTime]);
+  // Asked again at every press: the list can stay open past midnight.
+  const isRestart = () =>
+    !!isLimited || isStopped || (isPaused && !isSameLocalDay(data.lastPauseTime, getServerNow()));
 
   const handleMainAction = () => {
     if (loading) return;
     if (isLimited && isStarted) {
       onStopTimer(data);
     } else {
-      onStartOrPauseTimer(data, isLimited || isStopped || (isPaused && !isPausedSameToday));
+      onStartOrPauseTimer(data, isRestart());
     }
   };
 
@@ -106,7 +104,7 @@ const TimerItem: FC<Props> = ({
 
       <View style={styles.right}>
         <View style={styles.mainActionIcon}>
-          {isLimited || isStopped || (isPaused && !isPausedSameToday) ? (
+          {isRestart() ? (
             <Ionicons name="reload-circle" size={ms(22)} color={palette.main[600]} />
           ) : (
             <Ionicons name="play-circle" size={ms(22)} color={palette.main[600]} />

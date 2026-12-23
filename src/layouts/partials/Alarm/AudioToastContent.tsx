@@ -108,10 +108,10 @@ const AudioToastContent: FC<Props> = ({ soundRef, audioSrc, toastId, alarm, rema
   useEffect(() => {
     if (!isClosing) return
 
-    const start = Date.now()
+    const start = performance.now()
 
     closeTimer.current = setInterval(async () => {
-      const elapsed = Date.now() - start
+      const elapsed = performance.now() - start
       const remain = Math.max(0, AUTO_CLOSE_TIME - elapsed)
 
       setProgress(remain / AUTO_CLOSE_TIME)

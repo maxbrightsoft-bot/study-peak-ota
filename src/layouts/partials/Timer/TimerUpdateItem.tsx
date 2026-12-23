@@ -5,6 +5,7 @@ import { View,
   TextInput } from "react-native";
 import { useTranslation } from "react-i18next";
 import moment from "moment";
+import { serverMoment } from "@/hooks/useServerTime";
 import DateTimePickerModal from "react-native-modal-datetime-picker";
 import { Timer } from "@/layouts/configs/types";
 import { TimerStatus } from "@/utils/enums";
@@ -73,16 +74,16 @@ const TimerUpdateItem: FC<Props> = ({
   }, [lastPauseTime, stoppedAt, status]);
 
   const maxStartTime = stoppedTimeValue
-    ? moment.min(stoppedTimeValue, maxAllowedEndTime || moment())
-    : moment.min(moment(), maxAllowedEndTime || moment());
+    ? moment.min(stoppedTimeValue, maxAllowedEndTime || serverMoment())
+    : moment.min(serverMoment(), maxAllowedEndTime || serverMoment());
   const minStartTime = minAllowedStartTime;
 
   const minEndTime = startTimeValue;
   const endOfDay = (stoppedTimeValue ? stoppedTimeValue : startTimeValue).clone().endOf("day");
   const maxEndTime = maxAllowedEndTime
-    ? moment.min(startTimeValue.isSame(moment(), "day") ? moment() : endOfDay, maxAllowedEndTime)
-    : startTimeValue.isSame(moment(), "day")
-      ? moment()
+    ? moment.min(startTimeValue.isSame(serverMoment(), "day") ? serverMoment() : endOfDay, maxAllowedEndTime)
+    : startTimeValue.isSame(serverMoment(), "day")
+      ? serverMoment()
       : endOfDay;
 
   const isDifferentDay = stoppedTimeValue && !startTimeValue.isSame(stoppedTimeValue, "day");
@@ -384,7 +385,7 @@ const TimerUpdateItem: FC<Props> = ({
             ? moment().startOf("day").add(duration, "ms").toDate()
             : showPicker === "start"
               ? startTimeValue.toDate()
-              : stoppedTimeValue?.toDate() ?? new Date()
+              : stoppedTimeValue?.toDate() ?? serverMoment().toDate()
         }
         onConfirm={(date) => onDateChange({ type: "set" }, date)}
         onCancel={() => setShowPicker(null)}

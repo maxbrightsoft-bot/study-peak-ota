@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, Pressable } from 'react-native'
 import { IconButton, Chip, Button } from 'react-native-paper'
 import DateTimePickerModal from 'react-native-modal-datetime-picker'
 import moment, { Moment } from 'moment'
+import { serverMoment } from '@/hooks/useServerTime'
 import { useTranslation } from 'react-i18next'
 
 import { RecordItem, TimeLine, Timer } from '../../configs/types'
@@ -72,7 +73,7 @@ const TimerLineItem: FC<Props> = ({
     if (nextTimeValue && nextTimeValue.isSame(timeValue, 'day')) {
       return nextTimeValue.clone().add(-1, 'second')
     }
-    if (timeValue.isSame(moment(), 'day')) return moment()
+    if (timeValue.isSame(serverMoment(), 'day')) return serverMoment()
     return undefined
   }, [nextTimeValue?.toISOString(), timeValue.toISOString()])
 

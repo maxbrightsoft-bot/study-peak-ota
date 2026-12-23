@@ -10,10 +10,9 @@ import useTimers from '@/layouts/hooks/useTimer'
 import { TimerStatus, Role } from '@/utils/enums'
 import Pause from '@/assets/iconJSX/pause'
 import useAuthStore from '@/store/useAuthStore'
-import moment from 'moment'
 import { AntDesign, Ionicons } from '@expo/vector-icons'
 import useServerTime from '@/hooks/useServerTime'
-import { parseUTC } from '@/utils/helpers'
+import { isSameLocalDay, parseUTC } from '@/utils/helpers'
 import StudyTimerUnreadDot from '@/containers/StudyTimer/components/StudyTimerUnreadDot'
 import { FEATURE_STUDYTIMER } from '@/utils/constants'
 import { navigate } from '@/navigators/NavigationHelpers'
@@ -64,7 +63,7 @@ const StudyTimerCard = () => {
     const isStopped = selected.status === TimerStatus.Stopped
     const isLimited = selected.limitedTimeReached
 
-    const isPausedSameToday = isPaused && moment.utc(selected.lastPauseTime).isSame(moment(), 'day')
+    const isPausedSameToday = isPaused && isSameLocalDay(selected.lastPauseTime, getServerNow())
     const isRestart = isLimited || isStopped || (isPaused && !isPausedSameToday)
 
     if (isLimited && isStarted) {
@@ -102,7 +101,7 @@ const StudyTimerCard = () => {
 
   const displayTime = getDisplayTimeInSeconds()
   const isCurrentRunning = selectedId === activeTimerId && selectedTimer?.status === TimerStatus.Started
-  const isRestartIcon = selectedTimer && (selectedTimer.limitedTimeReached || selectedTimer.status === TimerStatus.Stopped || (selectedTimer.status === TimerStatus.Paused && !moment.utc(selectedTimer.lastPauseTime).isSame(moment(), 'day')))
+  const isRestartIcon = selectedTimer && (selectedTimer.limitedTimeReached || selectedTimer.status === TimerStatus.Stopped || (selectedTimer.status === TimerStatus.Paused && !isSameLocalDay(selectedTimer.lastPauseTime, getServerNow())))
 
   const parentViewMode = useAuthStore(state => state.parentViewMode)
   const isParentMode = !!parentViewMode?.isActive

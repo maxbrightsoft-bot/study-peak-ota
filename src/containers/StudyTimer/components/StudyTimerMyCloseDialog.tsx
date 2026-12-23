@@ -8,6 +8,7 @@ import moment from 'moment'
 import { palette, TYPO } from '@/theme'
 import CommonDialog from '@/components/ModalBase/CommonDialog'
 import { getErrorMessage, toast } from '@/utils/helpers'
+import useServerTime from '@/hooks/useServerTime'
 import { closeMyRecordApi } from '../apiClients'
 import { STUDY_TIMER_MAX_CLOSE_HOURS } from '../configs/constants'
 import { defaultEndTime, getErrorStatus, toServerUtc, validateEndTime } from '../configs/helpers'
@@ -23,6 +24,7 @@ type Props = {
 
 const StudyTimerMyCloseDialog = ({ open, item, subjectName, onClose, onSaved }: Props) => {
   const { t } = useTranslation()
+  const { getServerNow } = useServerTime()
   const [value, setValue] = useState<Date>(new Date())
   const [pickerOpen, setPickerOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -39,11 +41,12 @@ const StudyTimerMyCloseDialog = ({ open, item, subjectName, onClose, onSaved }: 
 
   if (!item) return null
 
+  const now = new Date(getServerNow())
   const start = moment.utc(item.startedAt)
   const maximumDate = moment
-    .min(start.clone().add(STUDY_TIMER_MAX_CLOSE_HOURS, 'hours'), moment())
+    .min(start.clone().add(STUDY_TIMER_MAX_CLOSE_HOURS, 'hours'), moment(now))
     .toDate()
-  const valid = validateEndTime(item.startedAt, value, new Date())
+  const valid = validateEndTime(item.startedAt, value, now)
 
   const handleSave = async () => {
     if (submittingRef.current || !valid) return

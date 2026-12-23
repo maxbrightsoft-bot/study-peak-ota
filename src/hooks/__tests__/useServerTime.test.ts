@@ -103,6 +103,35 @@ describe('useServerTime', () => {
     expect(result.current?.synced).toBe(true)
   })
 
+  // At app start the request can wait seconds before it leaves the phone: half of that is the possible error.
+  it('syncs again soon after a slow first answer, and keeps the better time', async () => {
+    const { AsyncStorage, getTime, serverTime, mount, advance } = load()
+    await AsyncStorage.setItem('ACCESS_TOKEN', 'token')
+    const answerAfter = (wait: number) => () =>
+      new Promise(resolve => setTimeout(() => resolve({ data: { serverTime: T + Date.now() - START } }), wait))
+    getTime.mockImplementationOnce(answerAfter(4000)).mockImplementation(answerAfter(100))
+
+    await mount()
+    await advance(4000)
+    expect(serverTime.getServerNow() - (T + 4000)).toBe(2000)
+
+    await advance(6500)
+    expect(getTime).toHaveBeenCalledTimes(2)
+    expect(Math.abs(serverTime.getServerNow() - (T + Date.now() - START))).toBeLessThanOrEqual(100)
+  })
+
+  it('stops asking early on a network that stays slow', async () => {
+    const { AsyncStorage, getTime, mount, advance } = load()
+    await AsyncStorage.setItem('ACCESS_TOKEN', 'token')
+    getTime.mockImplementation(
+      () => new Promise(resolve => setTimeout(() => resolve({ data: { serverTime: T + Date.now() - START } }), 4000))
+    )
+    await mount()
+    await advance(4 * 60 * 1000)
+
+    expect(getTime).toHaveBeenCalledTimes(4)
+  })
+
   it('keeps server time when the device clock is changed after the sync', async () => {
     const { AsyncStorage, getTime, result, mount, advance } = load()
     await AsyncStorage.setItem('ACCESS_TOKEN', 'token')
