@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import useAuthStore from "@/store/useAuthStore"
 import useLogin from "@/containers/Login/hooks/useLogin"
-import { switchAcademy } from "@/layouts/apiClients/academyServices"
+import { getUserAcademies, switchAcademy } from "@/layouts/apiClients/academyServices"
 import { Role } from "@/utils/enums"
 import { AcademyResponse, LoginAccessTokenRequest } from "@/utils/types"
 import { getDataStorage, removeDataStorage, setDataStorage } from "@/utils/storage"
@@ -10,6 +10,7 @@ import { getErrorMessage, toast } from "@/utils/helpers"
 import { setDemoMode } from "@/demoData/mockInterceptor"
 import { useFocusEffect, useRoute } from "@react-navigation/native";
 import { reset } from "@/navigators/NavigationHelpers"
+import { Routes } from "@/navigators/RouteName"
 import { DEMO_MODE_STORAGE_KEY, DEMO_SESSION_BACKUP_STORAGE_KEY, DemoSessionBackup, restorePreviousSession } from "@/containers/Setting/hooks/useSetting"
 
 export const useAcademyDeepLink = (targetDomain?: string, targetRoute?: string) => {
@@ -49,7 +50,7 @@ export const useAcademyDeepLink = (targetDomain?: string, targetRoute?: string) 
     return demoMode === 'true';
   }
 
-  const handleSwitchAcademy = async (targetAcademy: AcademyResponse) => {
+  const handleSwitchAcademy = async (targetAcademy: AcademyResponse): Promise<boolean> => {
     setLoadingWithoutOverlay(true)
     try {
       const res = await switchAcademy(targetAcademy.id, Role.Student, false)
@@ -61,7 +62,9 @@ export const useAcademyDeepLink = (targetDomain?: string, targetRoute?: string) 
         isMobile: true
       }
 
-      await handleLoginAccessToken(
+      // The sign-in below reopens the route: keep what the link carried (attempt, code, merged exams)
+      if (targetRoute) useAuthStore.getState().setPendingRedirectUrl(targetRoute, route?.params)
+      const isSwitched = await handleLoginAccessToken(
         requestBody,
         false,
         targetAcademy.domain,
@@ -69,17 +72,31 @@ export const useAcademyDeepLink = (targetDomain?: string, targetRoute?: string) 
         targetRoute
       )
 
-      setSelectAcademy(targetAcademy)
+      if (isSwitched) setSelectAcademy(targetAcademy)
+      return isSwitched
     } catch (error) {
       toast.error(getErrorMessage(t, error))
-      throw error
+      return false
     } finally {
+      useAuthStore.getState().setPendingRedirectUrl(null)
       setLoadingWithoutOverlay(false)
     }
   }
 
+  /** The stored list can be empty or old right after signing in: ask the server before giving up. */
+  const findAcademy = async (): Promise<AcademyResponse | undefined> => {
+    const stored = academies?.find(a => a.domain === targetDomain)
+    if (stored) return stored
+    const res = await getUserAcademies(Role.Student, !!user?.isLearningSpace)
+    const items: AcademyResponse[] = res.data.items || []
+    return items.find(a => a.domain === targetDomain)
+  }
+
+  const leaveLink = () => reset(user?.academyDomain || user?.isLearningSpace ? Routes.Auth.Home : Routes.Auth.SelectAcademy)
+
   useFocusEffect(
     useCallback(() => {
+      let isActive = true
       const checkAndSwitchDomain = async () => {
         if (!targetDomain) {
           return
@@ -95,19 +112,31 @@ export const useAcademyDeepLink = (targetDomain?: string, targetRoute?: string) 
           return
         }
         setIsReady(false)
-        const targetAcademy = academies?.find(a => a.domain === targetDomain)
-        if (targetAcademy) {
-          try {
-            await handleSwitchAcademy(targetAcademy)
-          } catch (error) {
-            toast.error(getErrorMessage(t, error))
-          } finally {
-            setIsReady(true)
-            isSwitchingAcademy.current = false
-          }
+        if (!user || isSwitchingAcademy.current) return
+        let targetAcademy: AcademyResponse | undefined
+        try {
+          targetAcademy = await findAcademy()
+          if (!isActive || isSwitchingAcademy.current) return
+          if (!targetAcademy) toast.error(t("academy_not_found"))
+        } catch (error) {
+          if (!isActive) return
+          toast.error(getErrorMessage(t, error))
         }
+        if (!targetAcademy) {
+          leaveLink()
+          return
+        }
+        isSwitchingAcademy.current = true
+        const isSwitched = await handleSwitchAcademy(targetAcademy)
+        isSwitchingAcademy.current = false
+        // Never show the previous academy's list with this link's params
+        if (isSwitched) setIsReady(true)
+        else leaveLink()
       }
       checkAndSwitchDomain()
+      return () => {
+        isActive = false
+      }
     }, [targetDomain, user?.academyDomain, academies])
   )
 

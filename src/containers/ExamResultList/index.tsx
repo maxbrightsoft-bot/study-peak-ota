@@ -24,6 +24,7 @@ const ExamResultList = () => {
     toggleExpand,
     handleViewResult,
     selectedExam,
+    mergedIds,
     onChangeSearch,
     loadingList
   } = useExamResultList()
@@ -195,6 +196,7 @@ const ExamResultList = () => {
           examCode={selectedExam?.code || selectedExam?.examCode || ''}
           examSessionId={selectedExam.id}
           studentExamSessionId={selectedExam?.studentExamSessionId}
+          mergedIds={mergedIds}
           textbookId={selectedExam?.historyType === 'Textbook' || !!selectedExam?.studentTextbookSessionId ? selectedExam?.id : undefined}
           date={selectedExam?.historyType === 'Textbook' || !!selectedExam?.studentTextbookSessionId ? (selectedExam?.studentStartTime || selectedExam?.startTime) : undefined}
         />

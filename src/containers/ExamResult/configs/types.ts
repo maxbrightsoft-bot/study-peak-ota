@@ -28,6 +28,7 @@ export type OverallQuestionTypeData = {
 
 export type ExamResultRequest = {
     studentExamSessionId?: any
+    mergedIds?: string
     useSubcategories?: boolean
 }
 
