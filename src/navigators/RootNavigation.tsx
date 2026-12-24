@@ -27,6 +27,7 @@ import { startOfflineSyncListener } from '@/services/offlineSync'
 import { TRUSTED_WEB_HOSTS } from '@/utils/constants/trustedHosts'
 import PublicResultScreen from '@/screens/PublicResult'
 import { parsePublicResultPath } from './publicResultLink'
+import { normalizeExamResultPath } from './examResultPath'
 
 const Stack = createNativeStackNavigator()
 
@@ -120,7 +121,7 @@ const linking: any = {
     }
     if (path.includes('student/exam-results')) {
       const user = useAuthStore.getState().user
-      const state = defaultGetStateFromPath(path, options)
+      const state = defaultGetStateFromPath(normalizeExamResultPath(path), options)
       const authRoute = state?.routes?.find((r: any) => r.name === MainRoutes.AuthStack)
       const examRoute = (authRoute?.state as any)?.routes?.find((r: any) => r.name === Routes.Auth.ExamResultList)
       const params = examRoute?.params

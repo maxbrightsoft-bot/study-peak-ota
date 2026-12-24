@@ -51,6 +51,8 @@ type Props = {
   date?: string
   studentId?: number
   studentExamSessionId?: any
+  /** Student only: merged exams (comma-separated ids) whose class the result is compared with. */
+  mergedIds?: string
   wrongNoteQuestionSuperId?: number
   wrongNoteNoteId?: number
   wrongNoteReadOnly?: boolean
@@ -74,7 +76,7 @@ type Props = {
   onShareLinkError?: (error: PublicLinkError) => void
 }
 
-const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed, shareLink, onShareLinkError }: Props) => {
+const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, mergedIds, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed, shareLink, onShareLinkError }: Props) => {
   // Both chapter and textbook results share the same textbook UI branches
   const chapterId = chapterIdProp || textbookId
   const isShareLink = !!shareLink
@@ -100,6 +102,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     date,
     examSessionId,
     studentExamSessionId,
+    mergedIds,
     wrongNoteQuestionSuperId,
     wrongNoteNoteId,
     wrongNoteReadOnly,

@@ -51,6 +51,7 @@ type Props = {
   isPrint: boolean
   examSessionId?: string
   studentExamSessionId: string
+  mergedIds?: string
   wrongNoteQuestionSuperId?: number
   wrongNoteNoteId?: number
   wrongNoteReadOnly?: boolean
@@ -64,7 +65,7 @@ type Props = {
   onShareLinkError?: (error: PublicLinkError) => void
 }
 
-const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSessionId, studentExamSessionId, onClose, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, onWrongNoteConsumed, shareLink, onShareLinkError }: Props) => {
+const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSessionId, studentExamSessionId, mergedIds, onClose, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, onWrongNoteConsumed, shareLink, onShareLinkError }: Props) => {
   const { t } = useTranslation()
   const contentRef = useRef<View>(null)
   const user = useAuthStore(state => state.user)
@@ -124,8 +125,8 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
 
   // The args of the result this screen should show now. A response is applied only while its args are still these
   // (the focus refetch and the params effect can race; a late response for a previous attempt must be dropped).
-  const latestArgsRef = useRef<ExamResultRequestArgs>({ examCode, studentExamSessionId, chapterId, textbookId, date })
-  latestArgsRef.current = { examCode, studentExamSessionId, chapterId, textbookId, date }
+  const latestArgsRef = useRef<ExamResultRequestArgs>({ examCode, studentExamSessionId, mergedIds, chapterId, textbookId, date })
+  latestArgsRef.current = { examCode, studentExamSessionId, mergedIds, chapterId, textbookId, date }
   // Every started request gets a sequence number; only the latest one for the current args is applied (RV-104).
   const requestSeqRef = useRef(0)
   const latestSeqByKeyRef = useRef<Record<string, number>>({})
@@ -133,7 +134,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
 
   // RV-101: a new attempt / exam never shows the previous one's result or error (the pending spinner shows instead,
   // and no note can be written against a result that is not the requested attempt). Reset during render: no stale frame.
-  const sessionKey = `${examCode}|${studentExamSessionId ?? ''}`
+  const sessionKey = `${examCode}|${studentExamSessionId ?? ''}|${mergedIds ?? ''}`
   const [shownSessionKey, setShownSessionKey] = useState(sessionKey)
   if (shownSessionKey !== sessionKey) {
     setShownSessionKey(sessionKey)
@@ -252,10 +253,10 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
   }
 
   const getStudentData = async (args: ExamResultRequestArgs) => {
-    const { examCode, studentExamSessionId } = args
+    const { examCode, studentExamSessionId, mergedIds } = args
     if (!examCode) return
     const request = startRequest(args)
-    const key = `${examCode}|${studentExamSessionId ?? ''}`
+    const key = `${examCode}|${studentExamSessionId ?? ''}|${mergedIds ?? ''}`
     const isRefocus = overallLoadedKeyRef.current === key
     try {
       const latestPromise = getLatestSessionApi(examCode).catch(() => null)
@@ -263,7 +264,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
       let isLegacy = isBundleUnsupported
       if (!isLegacy) {
         try {
-          bundle = (await getResultsBundle(examCode, { studentExamSessionId, parts: isRefocus ? REFOCUS_PARTS : undefined })).data?.data
+          bundle = (await getResultsBundle(examCode, { studentExamSessionId, mergedIds, parts: isRefocus ? REFOCUS_PARTS : undefined })).data?.data
         } catch (error) {
           if (!isBundleMissingError(error)) throw error
           isBundleUnsupported = true
@@ -291,7 +292,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
         overallAttemptRef.current = getAttemptKey(bundle.result)
       } else if (bundle && getAttemptKey(bundle.result) !== overallAttemptRef.current) {
         // Refocus shows another attempt under the same key (retake): the overall charts are the previous attempt's
-        const overall: ExamResultBundleResponse | undefined = (await getResultsBundle(examCode, { studentExamSessionId, parts: OVERALL_PARTS })).data?.data
+        const overall: ExamResultBundleResponse | undefined = (await getResultsBundle(examCode, { studentExamSessionId, mergedIds, parts: OVERALL_PARTS })).data?.data
         if (!isCurrentResponse(request)) return
         setOverallBundle(overall)
         overallAttemptRef.current = getAttemptKey(bundle.result)
@@ -347,7 +348,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, isPrint, examSes
   getDataRef.current = getData
   useEffect(() => {
     getData()
-  }, [studentExamSessionId, examCode, user?.email, chapterId, textbookId, date])
+  }, [studentExamSessionId, mergedIds, examCode, user?.email, chapterId, textbookId, date])
 
   const totalTime = useMemo(() => {
     let time = 0
