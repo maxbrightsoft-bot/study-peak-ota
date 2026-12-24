@@ -6,6 +6,8 @@ import { getListExamApi, getLiveHistoryDetailsApi } from "../apiClients";
 import { ExamStatus } from "@/utils/enums";
 import { ExamSessionResponse } from "@/utils/types";
 import { GroupExamSession } from "../configs/types";
+import { findLinkedExam } from "../configs/linkedExam";
+import { mergedIdsFor } from "@/navigators/examResultPath";
 import { useFocusEffect, useRoute } from "@react-navigation/native";
 import { groupMonthV2 } from "@/containers/ExamResult/configs/helpers";
 import { FlatList } from "react-native";
@@ -51,55 +53,39 @@ const useExamResultList = () => {
     setExpandedId((prev) => (prev === id ? null : id))
   }, [])
 
+  const hasLinkedExam = !!(paramCode || paramStudentExamSessionId || paramExamSessionId || paramTextbookId)
+
+  const isLinkedTextbook = (exam: ExamSessionResponse) =>
+    String(exam.id) === String(paramTextbookId) &&
+    (!paramStudentTextbookSessionId || String(exam.studentTextbookSessionId) === String(paramStudentTextbookSessionId))
+
   const handleSelectExamFromParams = (items: ExamSessionResponse[]) => {
-    if (!paramCode && !paramStudentExamSessionId && !paramExamSessionId && !paramTextbookId) return
+    if (!hasLinkedExam) return
 
-    const groups = groupMonthV2(items)
-    if (!groups) return
+    const groups: Record<string, ExamSessionResponse[]> = groupMonthV2(items) ?? {}
 
-    let targetExam: ExamSessionResponse | undefined
-    let targetGroupIndex: number | null = null
-
-    const groupEntries = Object.entries(groups)
-    
-    for (let index = 0; index < groupEntries.length; index++) {
-      const [, exams] = groupEntries[index] as [string, ExamSessionResponse[]]
-      const foundExam = exams.find((exam) => {
-        if (paramTextbookId) {
-          const matchTbId = String(exam.id) === String(paramTextbookId)
-          const matchStbsId = !paramStudentTextbookSessionId || String(exam.studentTextbookSessionId) === String(paramStudentTextbookSessionId)
-          return matchTbId && matchStbsId
-        }
-        const matchStudentSessionId =
-          paramStudentExamSessionId && String(exam.studentExamSessionId) === String(paramStudentExamSessionId)
-        return matchStudentSessionId || (paramCode && (exam.code === paramCode || exam.examCode === paramCode))
-      })
-      if (foundExam) {
-        targetExam = foundExam
-        targetGroupIndex = index
-        break
-      }
-    }
-
-    if (targetExam) {
-      setExpandedId(targetGroupIndex)
-      setSelectedExam(targetExam)
-    } else if (paramTextbookId) {
-      setSelectedExam({
+    if (paramTextbookId) {
+      const groupIndex = Object.values(groups).findIndex((exams) => exams.some(isLinkedTextbook))
+      const textbook = Object.values(groups)[groupIndex]?.find(isLinkedTextbook)
+      if (textbook) setExpandedId(groupIndex)
+      setSelectedExam(textbook ?? {
         historyType: 'Textbook',
         id: Number(paramTextbookId),
         studentTextbookSessionId: paramStudentTextbookSessionId ? Number(paramStudentTextbookSessionId) : undefined,
         startTime: paramDate,
         studentStartTime: paramDate,
       } as ExamSessionResponse)
-    } else {
-      setSelectedExam({
-        historyType: 'Exam',
-        code: paramCode,
-        studentExamSessionId: paramStudentExamSessionId,
-        id: paramExamSessionId,
-      } as ExamSessionResponse)
+      return
     }
+
+    const linked = findLinkedExam(groups, {
+      code: paramCode,
+      studentExamSessionId: paramStudentExamSessionId,
+      id: paramExamSessionId
+    })
+    if (!linked) return
+    if (linked.groupIndex !== undefined) setExpandedId(linked.groupIndex)
+    setSelectedExam(linked.exam)
   }
 
   const getListExam = useCallback(async () => {
@@ -182,11 +168,17 @@ const useExamResultList = () => {
   );
 
   useEffect(() => {
+    let isCurrent = true
+    // A result opened before must not pass for the one of this link
+    if (hasLinkedExam) setSelectedExam(undefined)
     getListExam().then((items) => {
-      if (items) {
+      if (items && isCurrent) {
         handleSelectExamFromParams(items);
       }
     });
+    return () => {
+      isCurrent = false
+    }
   }, [selectedAcademy?.id,route.params])
 
   const handleViewResult = useCallback((exam: ExamSessionResponse) => {
@@ -199,8 +191,12 @@ const useExamResultList = () => {
 
   // const { recoverExamCode, recoverKey } = useExamSolving({ examCode: listExam.length && examCodeActive ? examCodeActive : "", isProgressing: false });
 
+  // Opened from a result message of a merged exam: compare with that exam's class
+  const mergedIds = mergedIdsFor(route?.params, selectedExam?.studentExamSessionId)
+
   return useMemo(() => ({
     t,
+    mergedIds,
     listExam,
     groupExams,
     handleViewResult,
@@ -214,6 +210,7 @@ const useExamResultList = () => {
     onChangeSearch,
   }), [
     t,
+    mergedIds,
     loadingList,
     listExam,
     groupExams,

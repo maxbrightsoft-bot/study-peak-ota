@@ -260,8 +260,8 @@ const useLogin = () => {
     domain?: string,
     isLogout = true,
     redirectUrlProps?: string
-  ) => {
-    await handleLogin(
+  ): Promise<boolean> => {
+    return handleLogin(
       async () => {
         const res = await apiLoginWithAccessToken(
           data,
