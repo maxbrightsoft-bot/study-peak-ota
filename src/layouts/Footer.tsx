@@ -166,6 +166,8 @@ const TabItem = React.memo(({ item, isFocused, isEnOrVi, onPress }: TabItemProps
           <Text
             numberOfLines={1}
             ellipsizeMode="tail"
+            // The bar has a fixed height
+            maxFontSizeMultiplier={1.15}
             style={isFocused ? styles.activeTabText : styles.tabText}
           >
             {item.label}

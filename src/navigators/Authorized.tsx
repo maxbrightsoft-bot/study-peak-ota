@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import OnboardingScreen from '@/screens/Onboarding'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import Footer from '@/layouts/Footer'
@@ -53,6 +53,8 @@ const Authorized = ({ route }: { route: any }) => {
   const hasConsented = useAuthStore(state => state.hasConsented)
   const setHasConsented = useAuthStore(state => state.setHasConsented)
   const [isCheckingConsent, setIsCheckingConsent] = useState(true)
+  // The version the server asks for: agreeing to any other one brings the terms back at the next start.
+  const consentVersionRef = useRef(CONSENT_POLICY_VERSION)
     const language = useAuthStore(state => state.language)
   const isDemo = useAuthStore(state => state.isDemoMode)
   const languageKey = isDemo ? language?.code : undefined
@@ -99,6 +101,7 @@ const Authorized = ({ route }: { route: any }) => {
 
         if (res.data) {
           const consented = !!res.data.privacyPolicyAgreed && !!res.data.termsOfServiceAgreed
+          if (res.data.currentVersion) consentVersionRef.current = res.data.currentVersion
           setHasConsented(consented)
         } else {
           setHasConsented(false)
@@ -119,7 +122,7 @@ const Authorized = ({ route }: { route: any }) => {
   const handleConsentAgree = useCallback(async () => {
     try {
       setLoading(true)
-      await agreeConsentApi(CONSENT_POLICY_VERSION)
+      await agreeConsentApi(consentVersionRef.current)
       setHasConsented(true)
       toast.success(t('consent_saved'))
     } catch (error: any) {

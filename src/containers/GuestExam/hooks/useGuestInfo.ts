@@ -54,7 +54,7 @@ const useGuestInfo = () => {
   const isScreenReaderOn = useScreenReader()
   const [submitError, setSubmitError] = useState<string>()
   // The child already finished this exam and may take it again: asked first.
-  const [retakeOffer, setRetakeOffer] = useState<{ values: GuestInfoFormValues; attemptNumber: number }>()
+  const [retakeOffer, setRetakeOffer] = useState<{ values: GuestInfoFormValues; attemptNumber: number; isPopQuiz: boolean }>()
   const [waitingSession, setWaitingSession] = useState<GuestSession>()
   const [isConsentOpen, setConsentOpen] = useState<boolean>(false)
   const [isResumeCard, setResumeCard] = useState<boolean>(!!resumedSession)
@@ -196,7 +196,7 @@ const useGuestInfo = () => {
       else await runAfterStart(session, afterStart)
     } catch (err) {
       const offer = retake ? undefined : getGuestRetakeOffer(err)
-      if (offer) setRetakeOffer({ values, attemptNumber: offer.attemptNumber })
+      if (offer) setRetakeOffer({ values, ...offer })
       // The 401 path (token already revoked) is handled by the interceptor.
       else if (getGuestErrorStatus(err) !== 401) setSubmitError(getGuestErrorMessage(t, err))
     } finally {

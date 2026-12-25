@@ -3,7 +3,7 @@ import { ActivityIndicator, View, ScrollView, Text, TouchableOpacity } from 'rea
 import { OverallChartContainerProps } from './components/OverallChartContainer'
 import { CategoriesOverallChartContainerProps } from './components/CategoriesOverallChartContainer'
 import { OverallTimeChartContainerProps } from './components/OverallTimeChartContainer'
-import { ExamSessionType, ExamType, SubjectType } from '@/utils/enums'
+import { ExamSessionType, SubjectType } from '@/utils/enums'
 import { ExamResult } from '@/utils/types'
 import { useTranslation } from 'react-i18next'
 import { palette, TYPO } from '@/theme'
@@ -14,6 +14,8 @@ import { useWindowDimensions } from 'react-native'
 import { MaterialIcons } from '@expo/vector-icons'
 import TextTooltip from '@/components/Tooltip/TextTooltip'
 import TeacherCommentSection from '../ExamResult/components/TeacherCommentSection'
+import BlankAttemptNotice from '@/components/BlankAttemptNotice'
+import { LatestAttempt, showBlankAttemptNotice } from '@/utils/blankAttempt'
 
 interface OverallTabProps {
   examCode: string
@@ -24,6 +26,8 @@ interface OverallTabProps {
   overallTimeChartContainerProps: OverallTimeChartContainerProps
   questionTypesOverallChartContainerProps?: CategoriesOverallChartContainerProps
   isPrint?: boolean
+  /** Set only while the student reads their own result (not for a teacher, a shared link or a print). */
+  ownLatestAttempt?: LatestAttempt | null
   onRendered?: () => void
 }
 
@@ -35,7 +39,8 @@ const MyOverall: FC<OverallTabProps> = React.memo(({
   questionTypesOverallChartContainerProps,
   overallChartContainerProps,
   overallTimeChartContainerProps,
-  isPrint
+  isPrint,
+  ownLatestAttempt
 }) => {
   const { width } = useWindowDimensions()
   const { t } = useTranslation()
@@ -86,7 +91,6 @@ const MyOverall: FC<OverallTabProps> = React.memo(({
 
   const isPopQuiz =
     (resultData as any)?.examSessionType === ExamSessionType.PopQuiz ||
-    (resultData as any)?.type === ExamType.PopQuiz ||
     (resultData as any)?.isPopQuiz
 
   const hasValidCategories = (categories?: any[]) =>
@@ -297,10 +301,11 @@ const MyOverall: FC<OverallTabProps> = React.memo(({
               </View>
             )}
           </View>
+          {showBlankAttemptNotice(resultData, ownLatestAttempt) && <BlankAttemptNotice />}
           <View style={styles.overviewContainer}>
             <View style={styles.columnItem}>
               <Text style={styles.overviewLabel}>{t('exam_score')}</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <View style={styles.score}>
                 <Text style={{ ...TYPO.heading1, color: palette.main[600] }}>
                   {t("score_format", {
                     score: formatNumber(resultData?.score || 0, 2)
@@ -490,10 +495,20 @@ const styles = ScaledSheet.create({
     fontWeight: 500,
     color: palette.grey[900]
   },
+  // At a large font a value goes below its label, and the total below the score
   columnItem: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: '8@ms',
     alignItems: 'center',
     justifyContent: 'space-between'
+  },
+  score: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    flexShrink: 1,
+    alignItems: 'center',
+    gap: 4
   },
   attemptBadge: {
     paddingHorizontal: '8@ms',

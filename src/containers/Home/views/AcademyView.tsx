@@ -1,12 +1,14 @@
 import ArrowRight from '@/assets/iconJSX/arrowRight'
+import KeepWordsText from '@/components/KeepWordsText'
 import CustomCard from '@/components/Card/CustomCard'
 import WaitingExamStart from '../components/Dialog/WaitingExamStart'
 import ConfirmExamCode from '../components/Dialog/ConfirmExamCode'
 import { stripHtml, timeSpanToLocalMoment } from '@/utils/helpers'
+import { keepWords } from '@/utils/keepWords'
 import ExamHistoryDialog from '../components/Dialog/ExamHistoryDialog'
 import { ScheduleStatus } from '../configs/type'
 import RecentTextbook from '../components/RecentTextbook'
-import { ScrollView, View, Text, TouchableOpacity } from 'react-native'
+import { ScrollView, View, Text, TouchableOpacity, useWindowDimensions } from 'react-native'
 import CalendarSchedule from '../components/CalendarSchedule'
 import ModalExamCode from '../components/Dialog/ModalExamCode'
 import { palette } from '@/theme'
@@ -15,7 +17,7 @@ import useHomeNotice from '../hooks/useHomeNotice'
 import StudyTimerCard from '../components/StudyTimerCard'
 import MyWrongNoteCard from '../components/MyWrongNoteCard'
 import Notice from '@/containers/Notice/view'
-import { ScaledSheet } from 'react-native-size-matters'
+import { ScaledSheet, ms } from 'react-native-size-matters'
 import moment from 'moment'
 import useAuthStore from '@/store/useAuthStore'
 import { Ionicons } from '@expo/vector-icons'
@@ -26,8 +28,14 @@ import { TEXTBOOK_TABS } from '@/containers/Textbook/configs/constants'
 import { FEATURE_MYWRONGNOTE } from '@/utils/constants'
 import useResponsive from '@/hooks/useResponsive'
 
+/** From this font scale on, two cards do not fit side by side */
+const STACK_FONT_SCALE = 1.25 // Android reports its 1.3 setting as 1.2999999
+
 const AcademyView = () => {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const isStacked = useWindowDimensions().fontScale >= STACK_FONT_SCALE
+  const cardStyle = isStacked ? undefined : styles.half
+  const largeTextLines = isStacked ? 2 : 1
   const { contentMaxWidth } = useResponsive()
   const selectedAcademy = useAuthStore(state => state.selectedAcademy)
   const isStudent = useAuthStore(state => state.user)?.roles?.includes('Student')
@@ -88,6 +96,12 @@ const AcademyView = () => {
         : '')
     : ''
 
+  const noticeText = (recentNotice
+    ? recentNotice.isNote
+      ? stripHtml(recentNotice.content) || recentNotice.name
+      : stripHtml(recentNotice.name) || stripHtml(recentNotice.content)
+    : '') || t('no_notice')
+
   return (
     <View style={{ flex: 1 }}>
       <ScrollView
@@ -110,26 +124,27 @@ const AcademyView = () => {
 
           {(user?.academyDomain || selectedAcademy?.domain) && (
             <View style={{ marginBottom: 28 }}>
-              <View style={styles.cardsRow}>
+              <View style={[styles.cardsRow, isStacked && styles.stacked]}>
                 {/* Attendance Card */}
                 <CustomCard
                   onPress={handleToggleSchedule}
-                  containerStyle={styles.half}
+                  containerStyle={cardStyle}
                   style={styles.cardBox}
                   radius={18}
                 >
                   <View style={styles.attendCardContent}>
                     <View style={{ flexShrink: 1 }}>
                       <Text
-                        numberOfLines={1}
+                        numberOfLines={2}
                         ellipsizeMode="tail"
                         style={styles.classTitle}
+                        accessibilityLabel={classTitle}
                       >
-                        {classTitle}
+                        {keepWords(classTitle)}
                       </Text>
                       {!!scheduleSubtitle && (
                         <Text
-                          numberOfLines={1}
+                          numberOfLines={largeTextLines}
                           ellipsizeMode="tail"
                           style={styles.classSubtitle}
                         >
@@ -171,7 +186,7 @@ const AcademyView = () => {
                 {/* Notice Card */}
                 <CustomCard
                   onPress={handleOpenNoticeDialog}
-                  containerStyle={styles.half}
+                  containerStyle={cardStyle}
                   style={styles.cardBox}
                   radius={18}
                 >
@@ -205,18 +220,21 @@ const AcademyView = () => {
                         numberOfLines={2}
                         ellipsizeMode="tail"
                         style={styles.noticeTitle}
+                        accessibilityLabel={noticeText}
                       >
-                        {recentNotice
-                          ? (recentNotice.isExamComment
-                              ? (stripHtml(recentNotice.content) || recentNotice.name)
-                              : recentNotice.isNote
-                              ? (stripHtml(recentNotice.content) || recentNotice.name)
-                              : (stripHtml(recentNotice.name) || stripHtml(recentNotice.content))) || t('no_notice')
-                          : t('no_notice')}
+                        {keepWords(
+                          recentNotice
+                            ? (recentNotice.isExamComment
+                                ? (stripHtml(recentNotice.content) || recentNotice.name)
+                                : recentNotice.isNote
+                                ? (stripHtml(recentNotice.content) || recentNotice.name)
+                                : (stripHtml(recentNotice.name) || stripHtml(recentNotice.content))) || t('no_notice')
+                            : t('no_notice')
+                        )}
                       </Text>
                     </View>
                     {recentNotice ? (
-                      <Text numberOfLines={1} style={styles.noticeFooter}>
+                      <Text numberOfLines={largeTextLines} style={styles.noticeFooter}>
                         {moment(recentNotice.createdAt).format('M/D')}
                         {unreadNoticeCount > 0
                           ? ` · ${t('notices_left', { count: unreadNoticeCount })}`
@@ -227,38 +245,41 @@ const AcademyView = () => {
                 </CustomCard>
               </View>
 
-              <View style={styles.compactRow}>
+              <View style={[styles.compactRow, isStacked && styles.stacked]}>
                 <CustomCard
-                  containerStyle={styles.half}
+                  containerStyle={cardStyle}
                   style={styles.compactCard}
                   radius={16}
                   onPress={() => openCloseModal()}
                 >
                   <View style={styles.examCodeBox}>
                     <Text
-                      numberOfLines={1}
+                      numberOfLines={2}
                       ellipsizeMode="tail"
                       style={styles.examCodeText}
+                      accessibilityLabel={t('enter_exam_code') || '시험 코드 입력'}
                     >
-                      {t('enter_exam_code') || '시험 코드 입력'}
+                      {keepWords(t('enter_exam_code') || '시험 코드 입력')}
                     </Text>
                   </View>
                 </CustomCard>
 
                 {/* Right Card: 지난 시험 풀기 */}
                 <CustomCard
-                  containerStyle={styles.half}
+                  containerStyle={cardStyle}
                   style={styles.compactCard}
                   radius={16}
                   onPress={handleOpenExamHistoryDialog}
                 >
-                  <View style={styles.pastExamBox}>
+                  {/* Vietnamese overflows the half card by a pixel or two at font scale 1.0 and Android then drops the last word */}
+                  <View style={[styles.pastExamBox, i18n.language !== 'ko' && { paddingHorizontal: ms(4) }]}>
                     <Text
-                      numberOfLines={1}
+                      numberOfLines={2}
                       ellipsizeMode="tail"
                       style={[styles.pastExamText, { flexShrink: 1 }]}
+                      accessibilityLabel={t('solve_past_exam')}
                     >
-                      {t('solve_past_exam')}
+                      {keepWords(t('solve_past_exam'))}
                     </Text>
                     <ArrowRight width={20} height={20} color="#36BFEC" />
                   </View>
@@ -288,10 +309,10 @@ const AcademyView = () => {
                       <Ionicons name="bulb" size={16} color="#FFF" />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.popQuizItemTitle} numberOfLines={1}>
+                      <Text style={styles.popQuizItemTitle} numberOfLines={largeTextLines}>
                         {item.title || t('pop_quiz_review')}
                       </Text>
-                      <Text style={styles.popQuizItemDesc} numberOfLines={1}>
+                      <KeepWordsText style={styles.popQuizItemDesc} numberOfLines={isStacked ? 3 : 1}>
                         {item.solveTarget !== undefined && item.solveTarget !== null
                           ? t(
                               item.solveTarget === 0 ? 'pop_quiz_review_desc_child' :
@@ -302,7 +323,7 @@ const AcademyView = () => {
                             )
                           : t('pop_quiz_review_desc', { author: item.authorName || '', count: item.questionCount ?? item.totalQuestions ?? 0 })
                         }
-                      </Text>
+                      </KeepWordsText>
                     </View>
                     <Ionicons name="chevron-forward" size={16} color={palette.grey[400]} />
                   </TouchableOpacity>
@@ -368,6 +389,9 @@ const styles = ScaledSheet.create({
   half: {
     flex: 1
   },
+  stacked: {
+    flexDirection: 'column'
+  },
   cardsRow: {
     flexDirection: 'row',
     gap: '12@ms'
@@ -393,15 +417,13 @@ const styles = ScaledSheet.create({
     fontSize: '16@ms',
     fontWeight: 'bold',
     color: '#000000',
-    lineHeight: '22@ms',
-    includeFontPadding: false
+    lineHeight: '22@ms'
   },
   classSubtitle: {
     fontSize: '12@ms',
     fontWeight: '400',
     color: '#6B7280',
-    marginTop: '4@ms',
-    includeFontPadding: false
+    marginTop: '4@ms'
   },
   attendBtn: {
     alignSelf: 'center',
@@ -414,8 +436,7 @@ const styles = ScaledSheet.create({
   attendBtnText: {
     fontSize: '15@ms',
     fontWeight: 'bold',
-    color: '#FFFFFF',
-    includeFontPadding: false
+    color: '#FFFFFF'
   },
   noticeHeader: {
     flexDirection: 'row',
@@ -424,19 +445,19 @@ const styles = ScaledSheet.create({
   },
   noticeHeaderLeft: {
     flexDirection: 'row',
+    flexShrink: 1,
     alignItems: 'center',
     gap: '6@ms'
   },
   noticeHeaderTitle: {
     fontSize: '14@ms',
     fontWeight: 'bold',
-    color: '#374151',
-    includeFontPadding: false
+    color: '#374151'
   },
   unreadBadge: {
     backgroundColor: '#EB4D3D',
     minWidth: '18@ms',
-    height: '18@ms',
+    minHeight: '18@ms',
     borderRadius: '9@ms',
     paddingHorizontal: '4@ms',
     alignItems: 'center',
@@ -460,15 +481,13 @@ const styles = ScaledSheet.create({
     fontWeight: 'bold',
     color: '#000000',
     lineHeight: '22@ms',
-    marginTop: '10@ms',
-    includeFontPadding: false
+    marginTop: '10@ms'
   },
   noticeFooter: {
     fontSize: '12@ms',
     fontWeight: '400',
     color: '#9CA3AF',
-    marginTop: '6@ms',
-    includeFontPadding: false
+    marginTop: '6@ms'
   },
   compactRow: {
     flexDirection: 'row',
@@ -486,7 +505,7 @@ const styles = ScaledSheet.create({
   examCodeBox: {
     backgroundColor: '#F5F5F5',
     borderRadius: '10@ms',
-    height: '42@ms',
+    minHeight: '42@ms',
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: '8@ms'
@@ -495,10 +514,10 @@ const styles = ScaledSheet.create({
     fontSize: '14@ms',
     fontWeight: '400',
     color: '#A0A0A0',
-    includeFontPadding: false
+    textAlign: 'center'
   },
   pastExamBox: {
-    height: '42@ms',
+    minHeight: '42@ms',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -507,8 +526,7 @@ const styles = ScaledSheet.create({
   pastExamText: {
     fontSize: '15@ms',
     fontWeight: 'bold',
-    color: '#36BFEC',
-    includeFontPadding: false
+    color: '#36BFEC'
   },
   popQuizSectionContainer: {
     backgroundColor: '#FFF',
@@ -523,6 +541,8 @@ const styles = ScaledSheet.create({
   },
   popQuizHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: '8@ms',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: '4@ms'

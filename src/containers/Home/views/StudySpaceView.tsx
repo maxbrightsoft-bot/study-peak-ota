@@ -1,9 +1,10 @@
+import KeepWordsText from '@/components/KeepWordsText'
 import Verify from '@/assets/iconJSX/verify'
 import CustomCard from '@/components/Card/CustomCard'
 import { timeSpanToLocalMoment } from '@/utils/helpers'
 import { ScheduleStatus } from '../configs/type'
 import RecentTextbook from '../components/RecentTextbook'
-import { ScrollView, View, Text, TouchableOpacity } from 'react-native'
+import { ScrollView, View, Text, TouchableOpacity, useWindowDimensions } from 'react-native'
 import { palette, TYPO } from '@/theme'
 import useProblemSolving from '../hooks/useProblemSolving'
 import Calendar from '../components/Calendar'
@@ -21,6 +22,8 @@ import useResponsive from '@/hooks/useResponsive'
 
 const StudySpaceView = () => {
   const { contentMaxWidth } = useResponsive()
+  // At a large font the pop quiz texts get a second line
+  const largeTextLines = useWindowDimensions().fontScale >= 1.25 ? 2 : 1
   const {
     t,
     user,
@@ -179,10 +182,10 @@ const StudySpaceView = () => {
                       <Ionicons name="bulb" size={16} color="#FFF" />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.popQuizItemTitle} numberOfLines={1}>
+                      <Text style={styles.popQuizItemTitle} numberOfLines={largeTextLines}>
                         {item.title || t('pop_quiz_review')}
                       </Text>
-                      <Text style={styles.popQuizItemDesc} numberOfLines={1}>
+                      <KeepWordsText style={styles.popQuizItemDesc} numberOfLines={largeTextLines > 1 ? 3 : 1}>
                         {item.solveTarget !== undefined && item.solveTarget !== null
                           ? t(
                               item.solveTarget === 0 ? 'pop_quiz_review_desc_child' :
@@ -193,7 +196,7 @@ const StudySpaceView = () => {
                             )
                           : t('pop_quiz_review_desc', { author: item.authorName || '', count: item.questionCount ?? item.totalQuestions ?? 0 })
                         }
-                      </Text>
+                      </KeepWordsText>
                     </View>
                     <Ionicons name="chevron-forward" size={16} color={palette.grey[400]} />
                   </TouchableOpacity>
@@ -331,6 +334,8 @@ const styles = ScaledSheet.create({
   },
   popQuizHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: '8@ms',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: '4@ms'

@@ -1484,6 +1484,7 @@ const useExam = ({ examCode, reqTime, onExamEnded, guest, onGuestExamEnded, onGu
     remainTime,
     totalTimeString,
     handleConfirmLeave,
+    hasPendingAnswers,
     updateQuestionAnswer,
     updateQuestionStar,
     updateQuestionConfidence,

@@ -5,6 +5,9 @@ import GuestIcon from '../components/GuestIcon'
 import { ScaledSheet } from 'react-native-size-matters'
 import { ConfirmDialog } from '@/components/ModalBase/ConfirmDialog'
 import { useAnnounce } from '@/hooks/useAnnounce'
+import { retakeText } from '@/utils/retakeText'
+import BlankAttemptNotice from '@/components/BlankAttemptNotice'
+import { showBlankAttemptNotice } from '@/utils/blankAttempt'
 import { palette } from '@/theme'
 import useGuestResult from '../hooks/useGuestResult'
 import { formatGuestElapsed } from '../configs/helpers'
@@ -102,6 +105,7 @@ const GuestResult = () => {
                     </View>
                   )}
                 </View>
+                {showBlankAttemptNotice(result) && <BlankAttemptNotice />}
                 <View style={styles.card}>
                   {rows.map(row => (
                     <View key={row.label} style={styles.row}>
@@ -182,7 +186,10 @@ const GuestResult = () => {
       <ConfirmDialog
         open={isRetakeConfirmOpen}
         title={t('guest_retake_confirm_title')}
-        text={t('guest_retake_confirm_body', { attempt: attemptNumber + 1 })}
+        text={retakeText(t, t('guest_retake_confirm_body', { attempt: attemptNumber + 1 }), {
+          isPopQuiz: !!result?.isPopQuiz,
+          isInProgress: false
+        })}
         okText={t('guest_retake')}
         onConfirm={confirmRetake}
         toggle={cancelRetakeConfirm}

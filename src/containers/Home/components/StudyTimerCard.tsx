@@ -158,7 +158,7 @@ const StudyTimerCard = () => {
           </View>
 
           <View style={styles.timerRow}>
-            <Text style={styles.timerText}>{formatTime(displayTime)}</Text>
+            <Text style={styles.timerText} maxFontSizeMultiplier={1.4}>{formatTime(displayTime)}</Text>
             <TouchableOpacity
               style={[styles.startBtn, loadingItem && { opacity: 0.7 }]}
               onPress={handleStartStop}
@@ -206,11 +206,16 @@ const styles = ScaledSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    // At a large font, or with a long text, the second part goes to its own line
+    flexWrap: 'wrap',
+    columnGap: '8@ms',
+    rowGap: '6@ms',
     marginBottom: '16@ms',
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
     gap: '6@ms',
   },
   myLink: {
@@ -225,6 +230,7 @@ const styles = ScaledSheet.create({
   title: {
     ...TYPO.heading3,
     color: palette.grey[900],
+    flexShrink: 1,
   },
   subtitle: {
     fontSize: '11@ms',
@@ -259,6 +265,8 @@ const styles = ScaledSheet.create({
   },
   timerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: '8@ms',
     justifyContent: 'space-between',
     alignItems: 'center',
   },

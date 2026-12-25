@@ -75,9 +75,14 @@ describe('getGuestRetakeOffer', () => {
   const err = (status: number, data: unknown) => ({ response: { status, data } })
 
   it('offers a retake only when the server allows one', () => {
-    expect(getGuestRetakeOffer(err(409, { message: 'GuestAttemptClosed', canRetake: true, nextAttemptNumber: 2 }))).toEqual({ attemptNumber: 2 })
+    expect(getGuestRetakeOffer(err(409, { message: 'GuestAttemptClosed', canRetake: true, nextAttemptNumber: 2 }))).toEqual({ attemptNumber: 2, isPopQuiz: false })
     expect(getGuestRetakeOffer(err(409, { message: 'GuestAttemptClosed', canRetake: false }))).toBeUndefined()
     expect(getGuestRetakeOffer(err(409, { message: 'GuestAttemptClosed' }))).toBeUndefined()
+  })
+
+  it('passes the pop quiz flag', () => {
+    const data = { message: 'GuestAttemptClosed', canRetake: true, nextAttemptNumber: 2, isPopQuiz: true }
+    expect(getGuestRetakeOffer(err(409, data))).toEqual({ attemptNumber: 2, isPopQuiz: true })
   })
 
   it('ignores other errors', () => {

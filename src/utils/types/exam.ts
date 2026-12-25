@@ -1,5 +1,5 @@
 import { Action } from ".";
-import { AnswerResponseSignal, ExamStatus, QuestionAnswerType, SubjectType, ConfidenceLevel } from "../enums";
+import { AnswerResponseSignal, ExamStatus, QuestionAnswerType, SubjectType, ConfidenceLevel, ExamSessionType } from "../enums";
 import { Student } from "./user";
 
 export type ExamSession = {
@@ -66,6 +66,7 @@ export type ExamSessionResponse = {
     examCode?: string
     isPopQuiz?: boolean
     examType?: number
+    examSessionType?: ExamSessionType
 };
 
 export type Category = {
@@ -125,8 +126,11 @@ export type ExamResult = {
     studentStartTime: string
     studentFinishTime?: string
     status: number
+    /** Newer servers, own result only: a blank attempt that does not count while another one does. */
+    isBlankNotCounted?: boolean
     isLate?: boolean
     lateStatus?: ExamStatus
+    examSessionType?: ExamSessionType
     student: Student
     teacherAvatar: string
     teacherId: number

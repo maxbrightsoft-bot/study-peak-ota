@@ -16,7 +16,8 @@ import { navigate } from '@/navigators/NavigationHelpers'
 import { Routes } from '@/navigators/RouteName'
 import FloatingActionButton from '@/components/Button/FloatingActionButton'
 import { ConfirmDialog } from '@/components/ModalBase/ConfirmDialog'
-import { ExamStatus } from '@/utils/enums'
+import { ExamSessionType, ExamStatus } from '@/utils/enums'
+import { retakeText } from '@/utils/retakeText'
 import LastIcon from '@/assets/iconJSX/last'
 import NextIcon from '@/assets/iconJSX/next'
 import ArrowDown from '@/assets/iconJSX/arrowDown'
@@ -87,6 +88,7 @@ const DoExam = ({ examCode, reqTime, guest, onGuestExamEnded, onGuestExit }: Pro
     handlePauseAndResumeExam,
     handleExamEnd,
     handleDetailExamResult,
+    hasPendingAnswers,
     handleCloseLiveResultDialog,
     handleFinishExam,
     isLoadingWithoutOverlay,
@@ -345,9 +347,9 @@ const DoExam = ({ examCode, reqTime, guest, onGuestExamEnded, onGuestExit }: Pro
                   ? (exam?.isLate && exam?.lateStatus === ExamStatus.Paused ? handleInteractionWhilePaused : undefined)
                   : () => handleOpenAnswerSheet()
               }
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}
             >
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', flexShrink: 1 }}>
                 <Text style={styles.timeLeft}>
                   {t('question_number', {
                     number: currentQuestion?.parentQuestionId
@@ -477,7 +479,10 @@ const DoExam = ({ examCode, reqTime, guest, onGuestExamEnded, onGuestExit }: Pro
         <ConfirmDialog
           open={isOpenConfirmDialog}
           toggle={handleCloseConfirmDialog}
-          text={t('are_you_sure_you_want_to_restart_the_exam')}
+          text={retakeText(t, t('are_you_sure_you_want_to_restart_the_exam'), {
+            isPopQuiz: exam?.examSessionType === ExamSessionType.PopQuiz,
+            isInProgress: true
+          })}
           onConfirm={() => {
             handleCloseConfirmDialog()
             handleRestartExam()
@@ -567,6 +572,7 @@ const DoExam = ({ examCode, reqTime, guest, onGuestExamEnded, onGuestExit }: Pro
             open={liveResultDialog}
             examCode={examCode}
             studentExamSessionId={exam?.studentExamSessionId}
+            hasPendingAnswers={hasPendingAnswers}
             onClose={() => {
               handleCloseLiveResultDialog()
               navigate(Routes.Auth.Home)

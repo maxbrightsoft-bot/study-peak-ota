@@ -9,6 +9,7 @@ import TextField, { KeyboardType } from '@/components/Input/TextField'
 import CustomSelect from '@/components/Select/CustomSelect'
 import Checkbox from '@/components/Button/Checkbox'
 import { ConfirmDialog } from '@/components/ModalBase/ConfirmDialog'
+import { retakeText } from '@/utils/retakeText'
 import SchoolSearchSelect from '@/components/Select/SchoolSearchSelect'
 import GuestPolicyViewer from '../components/GuestPolicyViewer'
 import useGuestInfo from '../hooks/useGuestInfo'
@@ -321,7 +322,10 @@ const GuestInfo = () => {
         <ConfirmDialog
           open
           title={t('guest_retake_confirm_title')}
-          text={t('guest_retake_confirm_body', { attempt: retakeOffer.attemptNumber })}
+          text={retakeText(t, t('guest_retake_confirm_body', { attempt: retakeOffer.attemptNumber }), {
+            isPopQuiz: retakeOffer.isPopQuiz,
+            isInProgress: false
+          })}
           okText={t('guest_retake')}
           onConfirm={confirmRetake}
           toggle={cancelRetake}

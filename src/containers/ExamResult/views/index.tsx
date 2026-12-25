@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Pressable, Text, TouchableOpacity, View } from 'react-native'
 import { ScaledSheet, ms } from 'react-native-size-matters'
 import { ExamStatusView, Role } from '@/utils/enums'
+import { retakeFlags, retakeText } from '@/utils/retakeText'
 import ExamMyAnswer from '@/containers/MyAnswer/views/ExamMyAnswer'
 import TextbookMyAnswer from '@/containers/MyAnswer/views/TextbookMyAnswer'
 import ExamQuestionAnalysis from '@/containers/QuestionAnalysis/views/ExamQuestionAnalysis'
@@ -39,6 +40,7 @@ import TextTooltip from '@/components/Tooltip/TextTooltip'
 import Skeleton from '@/components/Skeleton'
 import type { PublicResultLink } from '@/navigators/publicResultLink'
 import type { PublicLinkError } from '@/containers/PublicResult/configs/publicLinkError'
+import { ownLatestAttempt } from '@/utils/blankAttempt'
 
 type Props = {
   examCode?: string
@@ -146,6 +148,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
   const {
     examStatusView,
     resultData,
+    latestSession,
     isLatestSessionUnfinished,
     timelyOrderQuestions,
     longTimeSpend,
@@ -594,6 +597,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
           : resultData && (
             <MyOverall
               resultData={resultData}
+              ownLatestAttempt={ownLatestAttempt(isStudent, isShareLink, latestSession)}
               examCode={examCode || code || ''}
               subcategoriesOverallChartContainerProps={subcategoriesOverallChartContainer}
               overallChartContainerProps={overallChartContainer}
@@ -1106,7 +1110,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         <ConfirmDialog
           open={!!isOpenConfirmRestartExamDialog}
           toggle={() => handleCloseConfirmRestartExamDialog?.()}
-          text={t('are_you_sure_you_want_to_restart_the_exam')}
+          text={retakeText(t, t('are_you_sure_you_want_to_restart_the_exam'), retakeFlags(latestSession, resultData))}
           onConfirm={() => {
             handleCloseConfirmRestartExamDialog?.()
             onClose?.()

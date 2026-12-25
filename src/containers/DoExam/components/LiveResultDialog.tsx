@@ -11,18 +11,21 @@ import { ScaledSheet } from 'react-native-size-matters'
 import { ExamStatus } from '@/utils/enums'
 import { isTextType } from '@/utils/helpers/textbook'
 import { isQuestionAnswered } from '../hooks/useExam'
+import BlankAttemptNotice from '@/components/BlankAttemptNotice'
+import { showBlankAttemptNotice } from '@/utils/blankAttempt'
 
 interface Props {
   open: boolean
   examCode: string
   studentExamSessionId?: number | string
+  hasPendingAnswers?: () => boolean
   onClose?: () => void
   handleExamEnd: () => void
   handleDetailExamResult: () => void
 }
 
-const LiveResultDialog = ({ open, onClose = () => {}, examCode, studentExamSessionId, handleExamEnd, handleDetailExamResult }: Props) => {
-  const { t, examResult, totalTime, resultData, isLoading, isError, refetch } = useLiveResult({ examCode, studentExamSessionId })
+const LiveResultDialog = ({ open, onClose = () => {}, examCode, studentExamSessionId, hasPendingAnswers, handleExamEnd, handleDetailExamResult }: Props) => {
+  const { t, examResult, totalTime, resultData, latestAttempt, isLoading, isError, isSettled, refetch } = useLiveResult({ examCode, studentExamSessionId, hasPendingAnswers })
 
   const hasUnsolved = useMemo(() => {
     if (!resultData?.questions?.length) return false
@@ -47,21 +50,6 @@ const LiveResultDialog = ({ open, onClose = () => {}, examCode, studentExamSessi
     }
     return examResult?.score ?? 0
   }, [examResult?.score, resultData?.questions])
-
-  const percentageDisplay = useMemo(() => {
-    if (
-      examResult?.percentageAmongStudents !== undefined &&
-      examResult?.percentageAmongStudents !== null &&
-      Number(examResult.percentageAmongStudents) > 0
-    ) {
-      return Number(examResult.percentageAmongStudents).toFixed(2)
-    }
-    if (resultData?.questions?.length) {
-      const correctCount = resultData.questions.filter((q: any) => q.isCorrect).length
-      return ((correctCount / resultData.questions.length) * 100).toFixed(2)
-    }
-    return '0.00'
-  }, [examResult?.percentageAmongStudents, resultData?.questions])
 
   return (
     <SlideDrawerRoot onClose={onClose} visible={open}>
@@ -111,7 +99,17 @@ const LiveResultDialog = ({ open, onClose = () => {}, examCode, studentExamSessi
 
             <Text style={styles.score}>{t('score_format', { score: scoreDisplay })}</Text>
 
-            <Text style={styles.percentage}>{t('percentage_among_students')}: {percentageDisplay}%</Text>
+            {/* Empty until the server has the final figure; the line keeps its height. */}
+            <Text style={styles.percentage}>
+              {isSettled ? `${t('percentage_among_students')}: ${Number(examResult.percentageAmongStudents ?? 0).toFixed(2)}%` : ' '}
+            </Text>
+
+            {/* Below the score's own lines: it can arrive late and must not push them apart. */}
+            {showBlankAttemptNotice(resultData, latestAttempt) && (
+              <View style={styles.notice}>
+                <BlankAttemptNotice />
+              </View>
+            )}
 
             <View style={styles.infoBlock}>
               <InfoRow label={t('exam_date')} value={utcToLocalTime(examResult?.startTime, t('full_date_time_format'))} />
@@ -221,12 +219,18 @@ const styles = ScaledSheet.create({
     color: palette.grey[500],
     marginBottom: '24@ms'
   },
+  notice: {
+    marginBottom: '16@ms'
+  },
   infoBlock: {
     marginBottom: '24@ms'
   },
+  // A value that does not fit beside its label at a large font goes below it
   infoRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
+    columnGap: '8@ms',
     marginBottom: '12@ms'
   },
   infoLabel: {
@@ -235,6 +239,7 @@ const styles = ScaledSheet.create({
   },
   infoValue: {
     ...TYPO.button4,
+    flexShrink: 1,
     color: palette.grey[800]
   },
   buttonContainer: {

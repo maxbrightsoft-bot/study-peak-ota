@@ -82,6 +82,8 @@ export type GuestResultResponse = {
   maskedParentPhone: string
   attemptNumber?: number
   canRetake?: boolean
+  /** Absent means a normal exam. */
+  isPopQuiz?: boolean
   /** The exam has ended and at least two attempts are finished. */
   canSelect?: boolean
   /** Finished attempts, newest first. */

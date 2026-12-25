@@ -108,11 +108,13 @@ export const getGuestErrorMessage = (t: Translate, error: unknown) => {
 }
 
 /** Start refused because the last attempt is over (409), but the server allows another one. */
-export const getGuestRetakeOffer = (error: unknown): { attemptNumber: number } | undefined => {
+export const getGuestRetakeOffer = (error: unknown): { attemptNumber: number; isPopQuiz: boolean } | undefined => {
   if (getGuestErrorStatus(error) !== 409) return undefined
-  const data = (error as { response?: { data?: { message?: unknown; canRetake?: unknown; nextAttemptNumber?: unknown } } }).response?.data
+  const data = (error as { response?: { data?: { message?: unknown; canRetake?: unknown; nextAttemptNumber?: unknown; isPopQuiz?: unknown } } }).response?.data
   if (data?.message !== GUEST_ATTEMPT_CLOSED || data.canRetake !== true) return undefined
-  return typeof data.nextAttemptNumber === 'number' ? { attemptNumber: data.nextAttemptNumber } : undefined
+  return typeof data.nextAttemptNumber === 'number'
+    ? { attemptNumber: data.nextAttemptNumber, isPopQuiz: data.isPopQuiz === true }
+    : undefined
 }
 
 /**

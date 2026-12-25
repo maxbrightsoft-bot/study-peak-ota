@@ -8,6 +8,7 @@ import { palette, TYPO } from '@/theme'
 import TextField from '../Input/TextField'
 import useResponsive from '@/hooks/useResponsive'
 import { useDialogFocus } from '@/hooks/useDialogFocus'
+import { keepWords } from '@/utils/keepWords'
 
 export interface ConfirmDialogProps {
   text: string
@@ -73,7 +74,13 @@ export const ConfirmDialog: FC<ConfirmDialogProps> = ({
         showsVerticalScrollIndicator={true}
         bounces={false}
       >
-        <Text ref={title ? undefined : focusRef} style={[styles.text, { textAlign: confirmText ? 'left' : 'center' }]}>{text}</Text>
+        <Text
+          ref={title ? undefined : focusRef}
+          accessibilityLabel={text}
+          style={[styles.text, { textAlign: confirmText ? 'left' : 'center' }]}
+        >
+          {keepWords(text ?? '')}
+        </Text>
         {!!confirmText && (
           <>
             <Text style={styles.confirmHint}>{t('enter_text_to_confirm_delete', { text: confirmText })}</Text>

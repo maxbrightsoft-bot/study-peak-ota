@@ -113,7 +113,8 @@ const Calendar = (calendarProps: Props) => {
                 style={containerStyle}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <Text style={dayTextStyle}>{date.day}</Text>
+                {/* The selected day sits in a fixed 32dp circle */}
+                <Text style={dayTextStyle} maxFontSizeMultiplier={1.4}>{date.day}</Text>
                 {marking?.marked && !isOutsideMonth && <View style={styles.dotStyle} />}
               </TouchableOpacity>
             )

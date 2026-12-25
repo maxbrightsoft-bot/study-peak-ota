@@ -164,7 +164,7 @@ const ExamQuestionGroup = ({
       <View style={styles.container}>
         <View style={styles.header}>
           <View style={{ borderRightWidth: 1, borderColor: palette.grey[300], flex: 1 }}>
-            <Text style={styles.headerText}>{t('problem_number')}</Text>
+            <Text style={styles.headerText} maxFontSizeMultiplier={1.5}>{t('problem_number')}</Text>
           </View>
           <View style={{ flex: 3, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
             <Text style={styles.headerText}>{t('answer_sheet')}</Text>
