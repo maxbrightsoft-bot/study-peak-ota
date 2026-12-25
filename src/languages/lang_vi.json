@@ -1926,6 +1926,8 @@
   "school_name_helper_text": "Nhập tên trường bạn đang theo học.",
   "none": "Không",
   "check_phone_number": "Kiểm tra số điện thoại",
+  "check_email": "Kiểm tra email",
+  "email_available": "Email có thể sử dụng.",
   "do_exercises": "Làm bài tập",
   "average": "Trung bình",
   "suggested_textbooks": "Đề xuất sách giáo khoa",

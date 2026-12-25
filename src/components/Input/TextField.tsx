@@ -115,8 +115,14 @@ const TextField = ({
     caretAfterEditRef.current = null
     if (nextValue === typedText) return
 
-    nativeTextRef.current = nextValue
     const input = resolvedRef.current
+    // Ignore stale async values (e.g. Formik lagging 1 keystroke behind rapid typing)
+    // while focused, so native text and caret do not flicker/jump back.
+    if (nextValue.length > 0 && input?.isFocused?.() && typedText.startsWith(nextValue)) {
+      return
+    }
+
+    nativeTextRef.current = nextValue
     input?.setNativeProps({ text: nextValue })
 
     // The parent reformatted what was just typed (e.g. phone dashes). Native keeps the caret's distance

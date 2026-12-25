@@ -8,3 +8,4 @@ export const checkInfoApi = (body: any, step: number) => api.post(`${AUTH_LOGIN_
     params: { step }
 })
 export const checkPhoneNumberApi = (body: any) => api.post(`${AUTH_LOGIN_URL}/check-phone-number`, body)
+export const checkEmailApi = (email: string) => api.get(`${AUTH_LOGIN_URL}/check-email`, { params: { email } })

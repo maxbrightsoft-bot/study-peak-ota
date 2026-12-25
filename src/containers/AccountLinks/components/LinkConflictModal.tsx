@@ -3,6 +3,7 @@ import { ActivityIndicator, ScrollView, Text, TextInput, TouchableOpacity, View 
 import { ScaledSheet } from 'react-native-size-matters'
 import { Ionicons } from '@expo/vector-icons'
 import ModalBase from '@/components/ModalBase/ModalBase'
+import TextField from '@/components/Input/TextField'
 import { palette } from '@/theme'
 import { LinkConflict, LinkProvider, MergeDirection } from '../configs/types'
 import useLinkConflict from '../hooks/useLinkConflict'
@@ -171,15 +172,16 @@ const LinkConflictModal = ({ conflict, provider, onClose, onMerged, onRestart }:
         return (
           <View style={styles.gap}>
             <Text style={styles.text}>{t('ask_admin_hint')}</Text>
-            <TextInput
-              style={styles.noteInput}
-              value={note}
-              onChangeText={value => setNote(value.slice(0, MERGE_NOTE_MAX_LENGTH))}
-              placeholder={t('admin_note')}
-              placeholderTextColor={palette.grey[400]}
-              maxLength={MERGE_NOTE_MAX_LENGTH}
+            <TextField
+              key={conflict?.conflictToken ?? 'admin-note'}
               multiline
-              editable={!busy}
+              numberOfLines={4}
+              value={note}
+              onChangeText={(value: string) => setNote(value.slice(0, MERGE_NOTE_MAX_LENGTH))}
+              placeholder={t('admin_note')}
+              maxLength={MERGE_NOTE_MAX_LENGTH}
+              disabled={busy}
+              containerInputStyle={styles.noteInput}
             />
             <Text style={styles.counter}>{`${note.length}/${MERGE_NOTE_MAX_LENGTH}`}</Text>
           </View>
@@ -317,14 +319,10 @@ const styles = ScaledSheet.create({
     color: palette.grey[900]
   },
   noteInput: {
-    minHeight: '96@ms',
     borderWidth: 1,
     borderColor: palette.grey[300],
     borderRadius: '10@ms',
-    padding: '12@ms',
-    fontSize: '14@ms',
-    color: palette.grey[900],
-    textAlignVertical: 'top'
+    backgroundColor: palette.common.white
   },
   counter: { alignSelf: 'flex-end', fontSize: '12@ms', color: palette.grey[500] },
   choice: {

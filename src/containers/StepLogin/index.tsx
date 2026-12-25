@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 
 import * as yup from "yup";
 import { Formik } from "formik";
@@ -10,10 +10,15 @@ const phoneRegExp =
 
 const schema = (t: any) =>
   yup.object().shape({
-    fullName: yup.string().when("loginMethod", {
+    fullName: yup.string().required("StudentName is required!"),
+    email: yup.string().when("loginMethod", {
       is: "Apple",
-      then: (schema) => schema.notRequired(),
-      otherwise: (schema) => schema.required(),
+      then: (schema) =>
+        schema
+          .trim()
+          .email(t("invalid_email"))
+          .required(t("email_is_required")),
+      otherwise: (schema) => schema.notRequired(),
     }),
     phoneNumber: yup
       .string()
@@ -37,9 +42,11 @@ const schema = (t: any) =>
 
 const StepLogin = () => {
   const { t, user, handleSubmit } = useStep();
+  const validationSchema = useMemo(() => schema(t), [t]);
   const initValues = {
     loginMethod: user?.loginMethod || "",
     fullName: "",
+    email: user?.email || "",
     phoneNumber: user?.phoneNumber || "",
     parentName: user?.parentName || "",
     parentPhoneNumber: user?.parentPhoneNumber || "",
@@ -54,7 +61,7 @@ const StepLogin = () => {
         initialValues={initValues}
         onSubmit={handleSubmit}
         enableReinitialize={true}
-        validationSchema={() => schema(t)}
+        validationSchema={validationSchema}
       >
         {({ setFieldValue, values, errors, touched, setFieldTouched }) => (
           <StepItem

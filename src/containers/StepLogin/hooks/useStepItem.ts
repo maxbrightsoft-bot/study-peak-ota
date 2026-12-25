@@ -1,16 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GRADE_OPTIONS } from "../configs/constants";
 import { navigate } from "@/navigators/NavigationHelpers";
 import { getErrorMessage, toast } from "@/utils/helpers";
 import useAuthStore from "@/store/useAuthStore";
-import { checkPhoneNumberApi, updateInfoLogin } from "../apiClients/authService";
+import { checkEmailApi, checkPhoneNumberApi, updateInfoLogin } from "../apiClients/authService";
 import { Routes } from "@/navigators/RouteName";
 import { APPLE_USER_KEY } from "@/utils/constants";
 import { getDataStorage } from "@/utils/storage";
 
-const steps = [
+const defaultSteps = [
   "fullName",
+  "phoneNumber",
+  "parentName",
+  "parentPhoneNumber",
+  "schoolName",
+  "grade",
+];
+
+const appleSteps = [
+  "fullName",
+  "email",
   "phoneNumber",
   "parentName",
   "parentPhoneNumber",
@@ -32,6 +42,12 @@ const useStepItem = ({ values, errors, setFieldTouched }: Props) => {
   const setHasEnteredSelectAcademy = useAuthStore(state => state.setHasEnteredSelectAcademy)
   const { t } = useTranslation();
   const [isCheckPhoneNumber, setIsCheckPhoneNumber] = useState<boolean>(false)
+  const [isCheckEmail, setIsCheckEmail] = useState<boolean>(false)
+  const steps = useMemo(
+    () => (user?.loginMethod === "Apple" ? appleSteps : defaultSteps),
+    [user?.loginMethod]
+  )
+  const stepKey = steps[step]
 
   const formatPhone = (text: string) => {
     const cleaned = text.replace(/\D/g, "");
@@ -45,12 +61,6 @@ const useStepItem = ({ values, errors, setFieldTouched }: Props) => {
       .join("-");
   };
 
-  useEffect(() => {
-    if (user?.loginMethod === "Apple") {
-      setStep(1)
-    }
-  }, [user])
-
   const onNext = async (num: number) => {
     const stepKey = steps[num];
     setFieldTouched(stepKey, true)
@@ -63,6 +73,8 @@ const useStepItem = ({ values, errors, setFieldTouched }: Props) => {
   };
 
   const handleCheckPhoneNumber = async () => {
+    setFieldTouched('phoneNumber', true)
+    if (!values.phoneNumber?.trim() || errors.phoneNumber) return
     try {
       setLoading(true)
       await checkPhoneNumberApi({ phoneNumber: values.phoneNumber })
@@ -74,8 +86,22 @@ const useStepItem = ({ values, errors, setFieldTouched }: Props) => {
     setLoading(false)
   }
 
+  const handleCheckEmail = async () => {
+    setFieldTouched('email', true)
+    if (!values.email?.trim() || errors.email) return
+    try {
+      setLoading(true)
+      await checkEmailApi(values.email.trim())
+      toast.success(t('email_available'))
+      setIsCheckEmail(true)
+    } catch (error: any) {
+      toast.error(getErrorMessage(t, error))
+    }
+    setLoading(false)
+  }
+
   const onPrev = () => {
-    if (step >= 0) {
+    if (step > 0) {
       setStep((prev) => prev - 1);
     }
   };
@@ -84,8 +110,13 @@ const useStepItem = ({ values, errors, setFieldTouched }: Props) => {
     setLoading(true)
     try {
       const isAppleLogin = !!(await getDataStorage(APPLE_USER_KEY))
+      const payload = {
+        ...values,
+        ...(user?.loginMethod === "Apple" ? { email: values.email?.trim() } : {}),
+        isAppleLogin,
+      }
 
-      const res = await updateInfoLogin({ ...values, isAppleLogin });
+      const res = await updateInfoLogin(payload);
 
       if (res.data?.academyDomain) {
         setHasEnteredSelectAcademy(true)
@@ -132,12 +163,16 @@ const useStepItem = ({ values, errors, setFieldTouched }: Props) => {
   return {
     t,
     step,
+    stepKey,
     onNext,
     onPrev,
     user,
     setIsCheckPhoneNumber,
     isCheckPhoneNumber,
     handleCheckPhoneNumber,
+    setIsCheckEmail,
+    isCheckEmail,
+    handleCheckEmail,
     formatPhone,
     subjectOptions,
     gradeOptions,

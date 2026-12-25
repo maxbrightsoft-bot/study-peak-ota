@@ -23,7 +23,7 @@ type Props = {
 }
 
 const StepItem = ({ values, errors, touched, setFieldValue, setFieldTouched }: Props) => {
-  const { t, step, formatPhone, stepCount, onNext, onPrev, subjectOptions, gradeOptions, isCheckPhoneNumber, setIsCheckPhoneNumber, handleCheckPhoneNumber } = useStepItem({
+  const { t, step, stepKey, formatPhone, stepCount, onNext, onPrev, subjectOptions, gradeOptions, isCheckPhoneNumber, setIsCheckPhoneNumber, handleCheckPhoneNumber, isCheckEmail, setIsCheckEmail, handleCheckEmail } = useStepItem({
     values,
     errors,
     setFieldTouched
@@ -33,14 +33,15 @@ const StepItem = ({ values, errors, touched, setFieldValue, setFieldTouched }: P
   const topInset = Math.max(insets.top, Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0)
 
   const renderStep = () => {
-    switch (step) {
-      case 0:
+    switch (stepKey) {
+      case "fullName":
         return (
           <View style={{ flexDirection: 'column' }}>
             <Text style={styles.title}>{t('enter_your_name')}</Text>
             <Field name="fullName">
               {() => (
                 <TextField
+                  key="fullName"
                   error={touched.fullName && errors.fullName && t('name_is_required')}
                   value={values.fullName}
                   style={styles.input}
@@ -50,13 +51,55 @@ const StepItem = ({ values, errors, touched, setFieldValue, setFieldTouched }: P
             </Field>
           </View>
         )
-      case 1:
+      case "email":
+        return (
+          <View style={{ flexDirection: 'column' }}>
+            <Text style={styles.title}>{t('enter_email')}</Text>
+            <Field name="email">
+              {() => (
+                <TextField
+                  key="email"
+                  error={touched.email && errors.email}
+                  value={values.email}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={styles.input}
+                  onChangeText={(value: string) => {
+                    setIsCheckEmail(false)
+                    setFieldValue('email', value)
+                  }}
+                />
+              )}
+            </Field>
+            {isCheckEmail ? (
+              <View style={styles.checkExistButton}>
+                <Verify color='#4CAF50' />
+                <Text style={{ color: palette.sub[400], fontWeight: '700', marginLeft: 8 }}>{t('email_available')}</Text>
+              </View>
+            ) : (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                disabled={!values.email?.trim() || !!errors.email}
+                style={[
+                  styles.checkExistButton,
+                  (!values.email?.trim() || !!errors.email) && { opacity: 0.45 }
+                ]}
+                onPress={handleCheckEmail}
+              >
+                <Text style={{ color: palette.sub[400], fontWeight: '700' }}>{t('check_email')}</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )
+      case "phoneNumber":
         return (
           <View>
             <Text style={styles.title}>{t('phone_number')}</Text>
             <Field name="phoneNumber">
               {() => (
                 <TextField
+                  key="phoneNumber"
                   style={styles.input}
                   value={formatPhone(values.phoneNumber)}
                   keyboardType="phone-pad"
@@ -75,20 +118,29 @@ const StepItem = ({ values, errors, touched, setFieldValue, setFieldTouched }: P
                 <Text style={{ color: palette.sub[400], fontWeight: '700', marginLeft: 8 }}>{t('phone_number_is_available')}</Text>
               </View>
             ) : (
-              <TouchableOpacity activeOpacity={0.7} style={styles.checkExistButton} onPress={handleCheckPhoneNumber}>
+              <TouchableOpacity
+                activeOpacity={0.7}
+                disabled={!values.phoneNumber?.trim() || !!errors.phoneNumber}
+                style={[
+                  styles.checkExistButton,
+                  (!values.phoneNumber?.trim() || !!errors.phoneNumber) && { opacity: 0.45 }
+                ]}
+                onPress={handleCheckPhoneNumber}
+              >
                 <Text style={{ color: palette.sub[400], fontWeight: '700' }}>{t('check_phone_number')}</Text>
               </TouchableOpacity>
             )}
 
           </View>
         )
-      case 2:
+      case "parentName":
         return (
           <View style={{ flexDirection: 'column' }}>
             <Text style={styles.title}>{t('parent_name')}</Text>
             <Field name="parentName">
               {() => (
                 <TextField
+                  key="parentName"
                   error={touched.parentName && errors.parentName && t('parent_name_is_required')}
                   value={values.parentName}
                   style={styles.input}
@@ -98,13 +150,14 @@ const StepItem = ({ values, errors, touched, setFieldValue, setFieldTouched }: P
             </Field>
           </View>
         )
-      case 3:
+      case "parentPhoneNumber":
         return (
           <View>
             <Text style={styles.title}>{t('parent_phone_number')}</Text>
             <Field name="parentPhoneNumber">
               {() => (
                 <TextField
+                  key="parentPhoneNumber"
                   style={styles.input}
                   value={formatPhone(values.parentPhoneNumber)}
                   keyboardType="phone-pad"
@@ -122,7 +175,7 @@ const StepItem = ({ values, errors, touched, setFieldValue, setFieldTouched }: P
             </Field>
           </View>
         )
-      case 4:
+      case "schoolName":
         return (
           <View>
             <Text style={styles.title}>{t('school_name')}</Text>
@@ -132,13 +185,14 @@ const StepItem = ({ values, errors, touched, setFieldValue, setFieldTouched }: P
                   value={values.schoolName}
                   onValueChange={(value: string) => setFieldValue('schoolName', value)}
                   placeholder={t('school_name')}
+                  error={touched.schoolName && errors.schoolName && t('school_name_is_required')}
                 />
               )}
             </Field>
             <Text style={styles.helperText}>{t('school_name_helper_text')}</Text>
           </View>
         )
-      case 5:
+      case "grade":
         return (
           <>
             <Text style={styles.title}>{t('select_major_and_grade')}</Text>
@@ -174,65 +228,65 @@ const StepItem = ({ values, errors, touched, setFieldValue, setFieldTouched }: P
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-        <View
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: '#FFF' }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View
+        style={{
+          flexDirection: 'row',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          paddingHorizontal: 20,
+          paddingTop: 16 + topInset,
+          paddingBottom: 16,
+          backgroundColor: "#FFF"
+        }}
+      >
+        {step !== 0 ? (
+          <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center' }} onPress={onPrev}>
+            <Ionicons name="chevron-back-outline" size={24} color={palette.grey[600]} />
+          </TouchableOpacity>
+        ) : (<View></View>)}
+        <TouchableOpacity
+          onPress={logout}
+          activeOpacity={0.7}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           style={{
             flexDirection: 'row',
-            justifyContent: 'space-between',
             alignItems: 'center',
+            justifyContent: 'center',
+            alignSelf: 'center',
+            gap: 6,
+            paddingVertical: 10,
             paddingHorizontal: 20,
-            paddingTop: 16 + topInset,
-            paddingBottom: 16,
-            backgroundColor: "#FFF"
+            borderRadius: 24,
+            backgroundColor: palette.main[50],
           }}
         >
-          {step !== 0 ? (
-            <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center' }} onPress={onPrev}>
-              <Ionicons name="chevron-back-outline" size={24} color={palette.grey[600]} />
-            </TouchableOpacity>
-          ) : (<View></View>)}
-          <TouchableOpacity
-            onPress={logout}
-            activeOpacity={0.7}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              alignSelf: 'center',
-              gap: 6,
-              paddingVertical: 10,
-              paddingHorizontal: 20,
-              borderRadius: 24,
-              backgroundColor: palette.main[50],
-            }}
-          >
-            <MaterialIcons name="logout" size={18} color={palette.main[600]} />
-            <Text style={{ color: palette.main[600], fontWeight: '700', fontSize: 15 }}>
-              {t('login')}
-            </Text>
-          </TouchableOpacity>
-        </View>
+          <MaterialIcons name="logout" size={18} color={palette.main[600]} />
+          <Text style={{ color: palette.main[600], fontWeight: '700', fontSize: 15 }}>
+            {t('login')}
+          </Text>
+        </TouchableOpacity>
+      </View>
+      <ScrollView
+        contentContainerStyle={{ flexGrow: 1 }}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={styles.container}>
           <View style={styles.content}>{renderStep()}</View>
-          <View
-            style={{
-              position: 'absolute',
-              bottom: 20 + insets.bottom,
-              width: '100%',
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              transform: 'translateX(25%)'
-            }}
-          >
-            <TouchableOpacity style={[styles.button, styles.buttonAction]} onPress={() => onNext(step)}>
-              <Text style={{ color: '#FFF' }}>{step < stepCount - 1 ? t('confirm') : t('register')}</Text>
-            </TouchableOpacity>
-          </View>
         </View>
       </ScrollView>
+      <View
+        style={{
+          paddingHorizontal: 24,
+          paddingTop: 12,
+          paddingBottom: 20 + insets.bottom,
+          backgroundColor: '#FFF',
+        }}
+      >
+        <TouchableOpacity style={[styles.button, styles.buttonAction]} onPress={() => onNext(step)}>
+          <Text style={{ color: '#FFF' }}>{step < stepCount - 1 ? t('confirm') : t('register')}</Text>
+        </TouchableOpacity>
+      </View>
     </KeyboardAvoidingView>
   )
 }
@@ -244,14 +298,13 @@ const styles = ScaledSheet.create({
     backgroundColor: '#FFF',
     flex: 1,
     paddingBottom: '24@ms',
-    paddingTop: '156@ms',
+    paddingTop: '48@ms',
     paddingHorizontal: '24@ms',
-    position: 'relative'
   },
   content: {
     justifyContent: 'center'
   },
-  title: { ...TYPO.heading1, marginBottom: '80@ms', color: palette.main[600] },
+  title: { ...TYPO.heading1, marginBottom: '32@ms', color: palette.main[600] },
   label: { ...TYPO.caption, color: "#222222" },
   input: {},
   error: { color: 'red', marginBottom: '12@ms' },

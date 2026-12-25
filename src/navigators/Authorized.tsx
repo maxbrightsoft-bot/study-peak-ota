@@ -18,7 +18,6 @@ import StudyTimerScreen from '@/screens/StudyTimer'
 import ProfileScreen from '@/screens/Profile'
 import useLayoutApp from '@/layouts/hooks/useLayoutApp'
 import QuestionScreen from '@/screens/Question'
-import { Platform } from 'react-native'
 import StudentExamHistoryScreen from '@/screens/StudentExamHistory'
 import MyWrongNoteScreen from '@/screens/MyWrongNote'
 import PopQuizScreen from '@/containers/PopQuiz'
@@ -138,7 +137,7 @@ const Authorized = ({ route }: { route: any }) => {
     return <ConsentScreen onAgree={handleConsentAgree} />
   }
 
-  if (isNotEnoughStatements && Platform.OS !== 'ios')
+  if (isNotEnoughStatements)
     return (
       <Tab.Navigator screenOptions={{ headerShown: false }} tabBar={() => null}>
         <Tab.Screen name={Routes.Auth.Onboarding} component={OnboardingScreen} />

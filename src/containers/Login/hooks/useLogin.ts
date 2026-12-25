@@ -245,7 +245,10 @@ const useLogin = () => {
       await handleLogin(() => handleAuthApple(infoLogin));
       setHasEnteredSelectAcademy(false);
 
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.code === appleAuth.Error.CANCELED || String(error?.code) === '1001') {
+        return;
+      }
       console.log('Apple login error:', error);
       toast.error(getErrorMessage(t, error || ''));
     }
