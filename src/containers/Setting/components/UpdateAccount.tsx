@@ -119,6 +119,7 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
         phoneNumber: Yup.string().nullable(),
         parentName: Yup.string().nullable(),
         parentPhoneNumber: Yup.string().nullable(),
+        parentEmail: Yup.string().trim().email(t('invalid_email')).nullable(),
         schoolName: Yup.string().nullable(),
         major: Yup.string().nullable(),
         fullName: Yup.string().required(t('full_name_required')),
@@ -159,6 +160,7 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
     phoneNumber: user?.phoneNumber || '',
     parentName: user?.parentName || '',
     parentPhoneNumber: user?.parentPhoneNumber || '',
+    parentEmail: user?.parentEmail || '',
     schoolName: user?.schoolName || '',
     grade: user?.grade || 1,
     major: user?.major || '',
@@ -182,7 +184,7 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
           initialValues={initialValues}
           validationSchema={validationSchema}
           onSubmit={(values) => {
-            handleUpdateInfo(values)
+            handleUpdateInfo({ ...values, parentEmail: values.parentEmail?.trim() || '' })
           }}
         >
           {({ values, setFieldValue, handleChange, handleSubmit }) =>
@@ -242,6 +244,16 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
                       name="parentPhoneNumber"
                       value={values.parentPhoneNumber}
                       onChange={handleChange('parentPhoneNumber')}
+                      editingField={editingField}
+                      setEditingField={setEditingField}
+                    />
+                    <Divider />
+
+                    <FormItem
+                      label={t('parent_email')}
+                      name="parentEmail"
+                      value={values.parentEmail}
+                      onChange={handleChange('parentEmail')}
                       editingField={editingField}
                       setEditingField={setEditingField}
                     />

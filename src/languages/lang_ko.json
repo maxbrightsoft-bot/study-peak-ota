@@ -2004,6 +2004,8 @@
   "school_name_helper_text": "재학 중인 학교 이름을 입력해주세요.",
   "none": "없음",
   "check_phone_number": "전화번호 확인",
+  "check_email": "이메일 확인",
+  "email_available": "사용 가능한 이메일입니다.",
   "do_exercises": "문제집 풀기",
   "average": "평균",
   "suggested_textbooks": "추천 문제집",

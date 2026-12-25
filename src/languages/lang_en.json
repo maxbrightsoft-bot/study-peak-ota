@@ -1910,6 +1910,8 @@
   "school_name_helper_text": "Enter the name of the school you are currently attending.",
   "none": "None",
   "check_phone_number": "Check phone number",
+  "check_email": "Check email",
+  "email_available": "Email is available.",
   "do_exercises": "Do exercises",
   "average": "Average",
   "suggested_textbooks": "Suggested textbooks",

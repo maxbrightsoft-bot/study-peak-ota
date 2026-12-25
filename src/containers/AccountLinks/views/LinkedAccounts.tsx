@@ -93,12 +93,14 @@ const LinkedAccounts = () => {
                     ) : (
                       <Ionicons name="logo-apple" size={24} color={palette.common.black} />
                     )}
-                    <Text style={styles.providerName}>{provider}</Text>
-                    {!!links && (
-                      <Text style={[styles.chip, linked ? styles.chipLinked : styles.chipNotLinked]}>
-                        {t(linked ? 'account_linked' : 'account_not_linked')}
-                      </Text>
-                    )}
+                    <View style={styles.providerInfo}>
+                      <Text style={styles.providerName}>{provider}</Text>
+                      {!!links && (
+                        <Text style={[styles.chip, linked ? styles.chipLinked : styles.chipNotLinked]}>
+                          {t(linked ? 'account_linked' : 'account_not_linked')}
+                        </Text>
+                      )}
+                    </View>
                   </View>
                   {renderAction(provider)}
                 </View>
@@ -166,7 +168,8 @@ const styles = ScaledSheet.create({
   item: { padding: '16@ms', gap: '6@ms' },
   itemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: '12@ms' },
   divider: { borderTopWidth: 1, borderTopColor: palette.grey[100] },
-  provider: { flexDirection: 'row', alignItems: 'center', gap: '10@ms', flexShrink: 1 },
+  provider: { flexDirection: 'row', alignItems: 'center', gap: '10@ms', flex: 1, minWidth: 0 },
+  providerInfo: { flex: 1, minWidth: 0, alignItems: 'flex-start', gap: '4@ms' },
   providerName: { fontSize: '15@ms', fontWeight: '600', color: palette.grey[900] },
   chip: {
     fontSize: '11@ms',
@@ -179,6 +182,7 @@ const styles = ScaledSheet.create({
   chipLinked: { backgroundColor: palette.success.lighter, color: palette.success.dark },
   chipNotLinked: { backgroundColor: palette.grey[100], color: palette.grey[600] },
   button: {
+    flexShrink: 0,
     minWidth: '84@ms',
     height: '36@ms',
     paddingHorizontal: '12@ms',
