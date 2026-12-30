@@ -1,33 +1,36 @@
-import { getInfo, getSuperAdminInfoFromWeb } from '@/containers/Login/apiClients/accountService'
-import { apiRevokeToken } from '@/containers/Login/apiClients/authTokenService'
 import useAuthStore from '@/store/useAuthStore'
-import { Role } from '@/utils/enums'
-import { getAcademyDomain, getAccessToken, getErrorMessage, getLearningSpace, getRefreshToken, toast } from '@/utils/helpers'
 import { isPusherForOtherAcademy } from '@/utils/helpers/pusher'
+import { errorSummary } from '@/utils/helpers/errorSummary'
+import useAccountLinkingStore from '@/store/useAccountLinkingStore'
+import { checkIsParent, checkIsStudent, getAccessToken, getMessageFromError, toast } from '@/utils/helpers'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { getAcademyDetailApi, getUserAcademies, switchAcademy } from '../apiClients/academyServices'
-import { AcademyResponse, LoginAccessTokenRequest } from '@/utils/types'
+import { getAcademyDetailApi, getUserAcademies } from '../apiClients/academyServices'
+import { AcademyResponse } from '@/utils/types'
 import useLogin from '@/containers/Login/hooks/useLogin'
-import { getDataStorage, removeDataStorage, setDataStorage } from '@/utils/storage'
+import { getDataStorage } from '@/utils/storage'
 import { ACADEMY_DOMAIN, LEARNING_SPACE } from '@/utils/constants'
 import { useFocusEffect, useNavigation } from '@react-navigation/native'
 import { AppState } from 'react-native'
 import { currentScreen, navigate } from '@/navigators/NavigationHelpers'
-import { MainRoutes, Routes } from '@/navigators/RouteName'
+import { MainRoutes, Routes, accountLinkingRoutes } from '@/navigators/RouteName'
 import { apiJoinExam } from '@/containers/DoExam/apiClients'
 import { PusherChannel } from '@pusher/pusher-websocket-react-native'
 import useStudyTimerBadgeRefresh from '@/containers/StudyTimer/hooks/useStudyTimerBadgeRefresh'
 import useStudyTimerGoalNotice from '@/containers/StudyTimer/hooks/useStudyTimerGoalNotice'
 import useAnnouncementRealtime from '@/containers/Announcements/hooks/useAnnouncementRealtime'
 import { ensureValidToken } from '@/services/api/apiClient'
+import { HandleSwitchAcademy, performAcademySwitch } from './academySwitch'
+import { createLinkedStudentsRetry } from './linkedStudentsRetry'
+import { loadSessionInfo } from './loadSessionInfo'
+import { joinExamAfterSwitch } from './joinExamAfterSwitch'
 
 const useLayoutApp = () => {
   const { t } = useTranslation()
   const navigation = useNavigation();
   const user = useAuthStore(state => state.user)
   const academies = useAuthStore(state => state.academies)
-  const setUser = useAuthStore(state => state.setUser)
+  const setUserCustom = useAuthStore(state => state.setUserCustom)
   const setLoadingWithoutOverlay = useAuthStore(state => state.setLoadingWithoutOverlay)
   const logout = useAuthStore(state => state.logout)
   const setAcademies = useAuthStore(state => state.setAcademies)
@@ -39,9 +42,9 @@ const useLayoutApp = () => {
   const redirectUrl = useAuthStore(state => state.redirectUrl)
   const redirectParams = useAuthStore(state => state.redirectParams)
   const clearRedirectUrl = useAuthStore(state => state.clearRedirectUrl)
+  const fetchWaitingApprovalRequestsApi = useAccountLinkingStore(state => state.fetchWaitingApprovalRequestsApi)
   const { handleLoginAccessToken } = useLogin()
   const superId = user?.superId
-  const [academyMenuVisible, setAcademyMenuVisible] = useState(false)
   const [userMenuVisible, setUserMenuVisible] = useState(false)
   const [openNoticeDialog, setOpenNoticeDialog] = useState<boolean>(false)
   const appState = useRef(AppState.currentState)
@@ -53,59 +56,25 @@ const useLayoutApp = () => {
   const handleOpenNoticeDialog = () => setOpenNoticeDialog(true)
   const handleCloseNoticeDialog = () => setOpenNoticeDialog(false)
 
-  const openAcademyMenu = () => setAcademyMenuVisible(true)
-  const closeAcademyMenu = () => setAcademyMenuVisible(false)
-
   const openUserMenu = () => setUserMenuVisible(true)
   const closeUserMenu = () => setUserMenuVisible(false)
 
   const handleSignOut = async () => {
     await logout()
     closeUserMenu()
-    closeAcademyMenu()
   }
 
-  const loadInfo = async () => {
-    const token = await getAccessToken()
-    if (!token) {
-      await logout()
-      return
-    }
-
-    if (user?.id) return
-
-    setLoadingWithoutOverlay(true)
-    try {
-      const isLearningSpace = await getLearningSpace()
-      const isAcademy = !!(await getAcademyDomain())
-
-      const info =
-        isAcademy || isLearningSpace ? await getInfo(Role.Student, isLearningSpace) : await getSuperAdminInfoFromWeb()
-      if (!info.data) {
-        await logout()
-        return
-      }
-
-      setUser(info.data)
-    } catch (err: any) {
-      if (err?.response?.status === 401) {
-        await logout()
-      } else {
-        console.warn('loadInfo failed without 401, preserving session:', err)
-      }
-    }
-    setLoadingWithoutOverlay(false)
-  }
+  const loadInfo = () => loadSessionInfo({ userId: user?.id, logout, setUserCustom, setLoadingWithoutOverlay })
 
   const getAcademies = async (isLoading: boolean = true) => {
     if (!user) return
     isLoading && setLoadingWithoutOverlay(true)
     try {
-      const res = await getUserAcademies(Role.Student, user.isLearningSpace)
+      const res = await getUserAcademies()
       const items: AcademyResponse[] = res.data.items || []
       setAcademies(items)
     } catch (error) {
-      toast.error(getErrorMessage(t, error))
+      toast.error(getMessageFromError(t, error))
     }
     isLoading && setLoadingWithoutOverlay(false)
   }
@@ -124,8 +93,9 @@ const useLayoutApp = () => {
         setSelectAcademy(info.data)
       }
     } catch (err) {
-      console.log({ err })
-      toast.error(getErrorMessage(t, err))
+      // Status or message only: the axios error carries the request headers (Authorization).
+      if (__DEV__) console.log('[Layout] academy detail failed', errorSummary(err))
+      toast.error(getMessageFromError(t, err))
     }
     setLoadingWithoutOverlay(false)
   }
@@ -136,18 +106,53 @@ const useLayoutApp = () => {
   }, [user?.academyDomain, user?.email])
 
   useEffect(() => {
+    if (checkIsParent()) {
+      setUserCustom(user)
+    }
+  }, [])
+
+  useEffect(() => {
+    // The parent finished loading without children because `linked-students` failed: retry when the app is back.
+    const subscription = AppState.addEventListener('change', createLinkedStudentsRetry(setUserCustom))
+    return () => subscription.remove()
+  }, [setUserCustom])
+
+  useEffect(() => {
+    if (checkIsStudent()) {
+      fetchWaitingApprovalRequestsApi();
+    }
+  }, [user])
+
+
+  useEffect(() => {
     if (redirectUrl) {
+      if (currentScreen() === redirectUrl) {
+        clearRedirectUrl()
+        return
+      }
+
       const timer = setTimeout(() => {
-        if (Object.values(Routes.Auth).includes(redirectUrl)) {
+        if (accountLinkingRoutes.includes(redirectUrl)) {
           (navigation as any).navigate(MainRoutes.AuthStack, {
-            screen: redirectUrl,
-            params: redirectParams,
+            screen: Routes.Auth.AccountLinkingGroup,
+            params: {
+              screen: redirectUrl,
+              params: redirectParams,
+            },
+          })
+        } else if (Object.values(Routes.Auth).includes(redirectUrl)) {
+          (navigation as any).navigate(MainRoutes.AuthStack, {
+            screen: Routes.Auth.MainTabs,
+            params: {
+              screen: redirectUrl,
+              params: redirectParams,
+            },
           })
         } else {
           (navigation as any).navigate(redirectUrl, redirectParams)
         }
         clearRedirectUrl()
-      }, 200)
+      }, 50)
 
       return () => clearTimeout(timer)
     }
@@ -161,16 +166,22 @@ const useLayoutApp = () => {
   }, [user?.id])
 
   useEffect(() => {
+    // One foreground refresh at a time: iOS toggles inactive -> active (Face ID, Control Center) while one runs.
+    let isRefreshing = false
     const subscription = AppState.addEventListener("change", async (nextAppState) => {
-      if (
-        appState.current.match(/inactive|background/) &&
-        nextAppState === "active"
-      ) {
-        await ensureValidToken()
-        loadInfo()
-      }
-
+      const isForeground = !!appState.current.match(/inactive|background/) && nextAppState === "active"
       appState.current = nextAppState
+      if (!isForeground || isRefreshing) return
+      isRefreshing = true
+      try {
+        await ensureValidToken()
+        await loadInfo()
+      } catch (error) {
+        // Message only: an axios error carries the request headers.
+        if (__DEV__) console.warn('[foreground] refresh failed', (error as Error)?.message)
+      } finally {
+        isRefreshing = false
+      }
     })
 
     return () => {
@@ -182,14 +193,21 @@ const useLayoutApp = () => {
     const { code, academy } = data;
 
     if (currentScreen() === Routes.Auth.DoExam) return;
+    await joinPusherExam(code, academy)
+  };
+
+  /** Pusher start/restart-exam: a failed academy switch (it showed its own error) joins nothing. */
+  const joinPusherExam = async (code: string, academy: AcademyResponse) => {
     setLoadingWithoutOverlay(true)
     try {
-      if (user?.academyDomain !== academy.domain)
-        await handleSwitchAcademy(false, academy);
-      await apiJoinExam(code, true);
-      navigate(Routes.Auth.DoExam, { examCode: code });
+      const joined = await joinExamAfterSwitch(code, academy, {
+        currentDomain: user?.academyDomain,
+        switchAcademy: (target) => handleSwitchAcademy(false, target, false),
+        joinExam: (examCode) => apiJoinExam(examCode, true)
+      })
+      if (joined) navigate(Routes.Auth.DoExam, { examCode: code });
     } catch (error: any) {
-      toast.error(getErrorMessage(t, error));
+      toast.error(getMessageFromError(t, error));
     }
     setLoadingWithoutOverlay(false)
   };
@@ -200,88 +218,31 @@ const useLayoutApp = () => {
     const { code, academy } = item;
 
     if (currentScreen() === Routes.Auth.DoExam) return;
-    setLoadingWithoutOverlay(true)
-    try {
-      if (user?.academyDomain !== academy.domain)
-        await handleSwitchAcademy(false, academy);
-      await apiJoinExam(code, true);
-      navigate(Routes.Auth.DoExam, { examCode: code });
-    } catch (error: any) {
-      toast.error(getErrorMessage(t, error));
-    }
-    setLoadingWithoutOverlay(false)
+    await joinPusherExam(code, academy)
   };
 
-  const revokeStaleRefreshTokenAfterSwitch = async (
-    oldRefreshToken: string | null,
-    prevDomain?: string,
-    prevIsLearningSpace?: boolean
-  ) => {
-    if (!oldRefreshToken) return;
-    const currentRefreshToken = await getRefreshToken().catch(() => null);
-    if (currentRefreshToken === oldRefreshToken) return;
-    apiRevokeToken(oldRefreshToken, prevDomain, prevIsLearningSpace).catch(() => {});
-  };
-
-  const handleSwitchAcademy = async (
-    isLearningSpace: boolean,
-    selectedAcademy?: AcademyResponse,
-    isLoading: boolean = true,
-    redirectUrlProp?: string
-  ) => {
-    // Demo Mode: chỉ cập nhật store, không gọi API thật
-    const demoMode = await getDataStorage('DEMO_MODE');
-    if (demoMode === 'true') {
-      if (selectedAcademy) {
-        await setDataStorage(ACADEMY_DOMAIN, selectedAcademy.domain);
-        await removeDataStorage(LEARNING_SPACE);
-        setUser({ ...user!, academyDomain: selectedAcademy.domain, isLearningSpace: false } as any);
-        setSelectAcademy(selectedAcademy);
-      } else {
-        // "My study space" - xóa academyDomain → Footer hiển thị 3 tab
-        await removeDataStorage(ACADEMY_DOMAIN);
-        await setDataStorage(LEARNING_SPACE, 'true');
-        setUser({ ...user!, academyDomain: '', isLearningSpace } as any);
-        setSelectAcademy(null);
+  // Stable identity, so the layout's HeaderActionsContext value stays memoized; the login and t are read at call time.
+  const switchDepsRef = useRef({ handleLoginAccessToken, t })
+  switchDepsRef.current = { handleLoginAccessToken, t }
+  const handleSwitchAcademy = useCallback<HandleSwitchAcademy>(
+    async (isLearningSpace, selectedAcademy, isLoading = true, targetRole, targetChild, redirectUrlProp, skipRedirect) => {
+      isLoading && setLoadingWithoutOverlay(true)
+      try {
+        return await performAcademySwitch(
+          { isLearningSpace, selectedAcademy, targetRole, targetChild, redirectUrl: redirectUrlProp, skipRedirect },
+          {
+            handleLoginAccessToken: (...args) => switchDepsRef.current.handleLoginAccessToken(...args),
+            onError: (error) => toast.error(getMessageFromError(switchDepsRef.current.t, error))
+          }
+        )
+      } finally {
+        isLoading && setLoadingWithoutOverlay(false)
       }
-      closeAcademyMenu();
-      return;
-    }
+    },
+    [setLoadingWithoutOverlay]
+  )
 
-    isLoading && setLoadingWithoutOverlay(true)
-    try {
-      const prevDomain = user?.academyDomain
-      const prevIsLearningSpace = user?.isLearningSpace
-      const oldRefreshToken = await getRefreshToken().catch(() => null)
-      const academyId = selectedAcademy ? selectedAcademy.id : 0
-      const academyDomain = selectedAcademy
-        ? selectedAcademy.domain
-        : undefined
-      const res = await switchAcademy(academyId, Role.Student, isLearningSpace)
-      const data = res.data
-      const requestBody: LoginAccessTokenRequest = {
-        accessToken: data.accessToken,
-        email: user?.email || "",
-        role: Role.Student,
-        isMobile: true
-      }
-
-      await handleLoginAccessToken(
-        requestBody,
-        isLearningSpace,
-        academyDomain,
-        false,
-        redirectUrlProp
-      )
-
-      setSelectAcademy(selectedAcademy)
-      void revokeStaleRefreshTokenAfterSwitch(oldRefreshToken, prevDomain, prevIsLearningSpace)
-    } catch (error) {
-      toast.error(getErrorMessage(t, error))
-    }
-    isLoading && setLoadingWithoutOverlay(false)
-    closeAcademyMenu()
-  }
+  const isStudent = checkIsStudent()
 
   const generalHandlersRef = useRef<{ [event: string]: (data: any) => void }>({})
 
@@ -289,6 +250,19 @@ const useLayoutApp = () => {
     "LOGOUT": logout,
     "start-exam": handleExamStart,
     "restart-exam": handleExamReStart,
+    ...(isStudent ? {
+      "link-requested": (data: any) => {
+        const parentDisplayName = data?.parentName || data?.parentEmail
+        const message = parentDisplayName
+          ? `${parentDisplayName}: ${t('received_link_request')}`
+          : t('received_link_request')
+        toast.info(message)
+        fetchWaitingApprovalRequestsApi()
+      },
+      "parent-link-cancelled": (data: any) => {
+        fetchWaitingApprovalRequestsApi()
+      }
+    } : {})
   }
 
   const handleGeneralListener = async () => {
@@ -306,7 +280,7 @@ const useLayoutApp = () => {
         }))
       );
     } catch (err) {
-      console.error("General subscription failed", err);
+      console.error("General subscription failed", errorSummary(err));
     }
   };
 
@@ -314,36 +288,12 @@ const useLayoutApp = () => {
     handleGeneralListener();
   }, [pusher, superId, user?.academyDomain]);
 
-  const handleLogOutAcademy = async (
-    callback: any
-  ) => {
-    setLoadingWithoutOverlay(true)
-    try {
-      const prevDomain = user?.academyDomain
-      const prevIsLearningSpace = user?.isLearningSpace
-      const oldRefreshToken = await getRefreshToken().catch(() => null)
-      const res = await switchAcademy(0, Role.Student)
-      const data = res.data
-      const requestBody: LoginAccessTokenRequest = {
-        accessToken: data.accessToken,
-        email: user?.email || "",
-        role: Role.Student,
-        isMobile: true
-      }
+  const cleanupPusherChannels = () => {
+    if (!pusher) return;
+    const channels = Array.from(pusher.channels.values());
 
-      await handleLoginAccessToken(
-        requestBody,
-        true,
-        undefined,
-        false
-      )
-      await revokeStaleRefreshTokenAfterSwitch(oldRefreshToken, prevDomain, prevIsLearningSpace)
-    } catch (error) {
-      toast.error(getErrorMessage(t, error))
-    }
-    setLoadingWithoutOverlay(false)
-    callback()
-  }
+    channels.forEach(channel => disconnectPusher(pusher, channel))
+  };
 
   useEffect(() => {
     if (pusher) {
@@ -398,14 +348,10 @@ const useLayoutApp = () => {
       openNoticeDialog,
       handleOpenNoticeDialog,
       handleCloseNoticeDialog,
-      academyMenuVisible,
       userMenuVisible,
       closeUserMenu,
       openUserMenu,
-      closeAcademyMenu,
-      openAcademyMenu,
       handleSignOut,
-      handleLogOutAcademy,
       handleSwitchAcademy
     }
   }

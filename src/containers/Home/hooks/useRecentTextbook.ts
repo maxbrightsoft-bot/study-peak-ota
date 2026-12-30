@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useRef,
   useState
 } from "react";
@@ -43,7 +42,9 @@ const fetchWithFallback = async (primaryFilter: TextbookQuery) => {
 };
 
 const useRecentTextbook = () => {
-  const selectedAcademy = useAuthStore(state => state.selectedAcademy)
+  const user = useAuthStore(state => state.user)
+  const linkId = useAuthStore(state => state.parentViewMode?.linkId) // A parent switched to another child: load again
+  const requestRef = useRef(0)
   const setLoading = useAuthStore(state => state.setLoading)
   const isDemoMode = useAuthStore(state => state.isDemoMode)
   const { t } = useTranslation();
@@ -83,6 +84,7 @@ const useRecentTextbook = () => {
   const handleOpenConfirmDialog = () => setOpenConfirmDialog(true);
 
   const getTextbookList = async (preparedType?: PreparedType) => {
+    const request = ++requestRef.current; // The answer for the previous child may come last
     setLoading(true);
     try {
       const { items, isFallback } = await fetchWithFallback({
@@ -91,6 +93,7 @@ const useRecentTextbook = () => {
         preparedType,
       });
 
+      if (request !== requestRef.current) return;
       setTextbookList(sortByMock(items));
       setIsRecentEmpty(isFallback);
 
@@ -101,6 +104,7 @@ const useRecentTextbook = () => {
         }));
       }
     } catch (error: any) {
+      if (request !== requestRef.current) return;
       setTextbookList([]);
       setIsRecentEmpty(false);
       toast.error(getErrorMessage(t, error));
@@ -183,7 +187,7 @@ const useRecentTextbook = () => {
   useFocusEffect(
     useCallback(() => {
       getTextbookList();
-    }, [selectedAcademy?.id])
+    }, [user?.academyDomain, linkId])
   );
 
   return {

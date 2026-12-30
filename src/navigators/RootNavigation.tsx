@@ -27,7 +27,7 @@ import { startOfflineSyncListener } from '@/services/offlineSync'
 import { TRUSTED_WEB_HOSTS } from '@/utils/constants/trustedHosts'
 import PublicResultScreen from '@/screens/PublicResult'
 import { parsePublicResultPath } from './publicResultLink'
-import { normalizeExamResultPath } from './examResultPath'
+import { isExamResultDeepLinkPath, resolveExamResultTarget } from './examResultLinking'
 
 const Stack = createNativeStackNavigator()
 
@@ -50,8 +50,13 @@ const linking: any = {
       [Routes.AcademyInvitation]: ':domain/invitations',
       [MainRoutes.AuthStack]: {
         screens: {
-          [Routes.Auth.ExamResultList]: 'student/exam-results/:domain',
-          [Routes.Auth.PopQuizIntro]: 'pop-quiz/:code',
+          [Routes.Auth.MainTabs]: {
+            screens: {
+              [Routes.Auth.ExamResultList]: 'student/exam-results/:domain',
+              [Routes.Auth.ExamResult]: 'student/exam-results/details/:domain',
+              [Routes.Auth.PopQuizIntro]: 'pop-quiz/:code',
+            },
+          },
         },
       },
       [MainRoutes.UnAuthStack]: {
@@ -114,35 +119,49 @@ const linking: any = {
         routes: [{
           name: MainRoutes.AuthStack,
           state: {
-            routes: [{ name: Routes.Auth.PopQuizIntro, params: { code } }]
+            routes: [{
+              name: Routes.Auth.MainTabs,
+              state: {
+                routes: [{ name: Routes.Auth.PopQuizIntro, params: { code } }]
+              }
+            }]
           }
         }]
       }
     }
-    if (path.includes('student/exam-results')) {
+    if (isExamResultDeepLinkPath(path)) {
       const user = useAuthStore.getState().user
-      const state = defaultGetStateFromPath(normalizeExamResultPath(path), options)
+      const { targetScreen, normalizedPath } = resolveExamResultTarget(path)
+      const state = defaultGetStateFromPath(normalizedPath, options)
       const authRoute = state?.routes?.find((r: any) => r.name === MainRoutes.AuthStack)
-      const examRoute = (authRoute?.state as any)?.routes?.find((r: any) => r.name === Routes.Auth.ExamResultList)
+      const mainTabsRoute = (authRoute?.state as any)?.routes?.find((r: any) => r.name === Routes.Auth.MainTabs)
+
+      const examRoute = (mainTabsRoute?.state as any)?.routes?.find((r: any) => r.name === targetScreen)
       const params = examRoute?.params
       const targetDomain = params?.domain
 
+      const isDemoMode = useAuthStore.getState().isDemoMode
+      const academies = useAuthStore.getState().academies
+      const isCheckLinkAccount =
+        params?.isCheckLinkAccount === 'true' || params?.isCheckLinkAccount === true
+        
       if (!user?.id) {
-        useAuthStore.getState().setPendingRedirectUrl(Routes.Auth.ExamResultList, params)
+        useAuthStore.getState().setPendingRedirectUrl(targetScreen, params)
+        const hasSeenTutorial = useAuthStore.getState().hasSeenTutorial
 
         return {
           routes: [{
             name: MainRoutes.UnAuthStack,
             state: {
-              routes: [{ name: Routes.UnAuth.Login, params: { domain: targetDomain } }]
+              routes: [{
+                name: hasSeenTutorial ? Routes.UnAuth.Login : Routes.UnAuth.Tutorial,
+              }]
             }
           }],
         }
       }
 
-      const isDemoMode = useAuthStore.getState().isDemoMode
-      const academies = useAuthStore.getState().academies
-      if (!isDemoMode && targetDomain && academies?.length > 0) {
+      if (!isCheckLinkAccount && !isDemoMode && targetDomain && academies?.length > 0) {
         const isAcademyExist = academies.some((a: any) => a.domain === targetDomain)
         if (!isAcademyExist) {
           toast.error(i18next.t('academy_not_found'))
@@ -150,7 +169,22 @@ const linking: any = {
         }
       }
 
-      return state
+      return {
+        routes: [{
+          name: MainRoutes.AuthStack,
+          state: {
+            routes: [{
+              name: Routes.Auth.MainTabs,
+              state: {
+                routes: [{
+                  name: targetScreen,
+                  params,
+                }],
+              },
+            }],
+          },
+        }],
+      }
     }
     return defaultGetStateFromPath(path, options)
   },
@@ -169,6 +203,8 @@ const RootNavigation: React.FC = () => {
   const setLoading = useAuthStore(state => state.setLoading)
   const hasSeenTutorial = useAuthStore(state => state.hasSeenTutorial)
   const setIsDemoMode = useAuthStore(state => state.setIsDemoMode)
+  const setIsMustChangePasswordDismissed = useAuthStore(state => state.setIsMustChangePasswordDismissed)
+  const mustChangePassword = !!user?.mustChangePassword
   useLanguage()
   useSocketInit()
 
@@ -198,7 +234,11 @@ const RootNavigation: React.FC = () => {
     }
   }, [user?.id])
 
-
+  useEffect(() => {
+    if (mustChangePassword) {
+      setIsMustChangePasswordDismissed(false)
+    }
+  }, [mustChangePassword])
 
   if (!hydrated) {
     return null

@@ -1,7 +1,7 @@
 import { Routes } from "@/navigators/RouteName";
 import { getExamInfoByCodeApi, joinExamByCodeApi } from "@/services";
 import { getExamByIdApi } from "@/services/api/popQuizApi";
-import { getMessageFromError } from "@/utils/helpers";
+import { checkIsPureParent, getMessageFromError } from "@/utils/helpers";
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -42,6 +42,11 @@ const usePopQuizIntro = () => {
               solveTarget: route.params?.solveTarget ?? data?.solveTarget,
             });
           } else if (code) {
+            // A pure Parent cannot take a quiz: ExamSession {code}/info would only answer 403.
+            if (checkIsPureParent()) {
+              setError(t('parent_cannot_take_quiz'));
+              return;
+            }
             const res = await getExamInfoByCodeApi(code);
             const data = res.data?.data || res.data;
             
@@ -95,6 +100,8 @@ const usePopQuizIntro = () => {
         });
         return;
       }
+      // Parents only view results: joining / taking is refused to a pure Parent (403).
+      if (checkIsPureParent()) return;
       try {
         setStartLoading(true);
         setError(null);

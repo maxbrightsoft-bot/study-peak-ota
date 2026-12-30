@@ -3,8 +3,9 @@ import KeepWordsText from '@/components/KeepWordsText'
 import CustomCard from '@/components/Card/CustomCard'
 import WaitingExamStart from '../components/Dialog/WaitingExamStart'
 import ConfirmExamCode from '../components/Dialog/ConfirmExamCode'
-import { stripHtml, timeSpanToLocalMoment } from '@/utils/helpers'
+import { checkIsStudent, stripHtml, timeSpanToLocalMoment } from '@/utils/helpers'
 import { keepWords } from '@/utils/keepWords'
+import { openReceivedPopQuiz } from '@/containers/PopQuiz/helpers'
 import ExamHistoryDialog from '../components/Dialog/ExamHistoryDialog'
 import { ScheduleStatus } from '../configs/type'
 import RecentTextbook from '../components/RecentTextbook'
@@ -38,7 +39,7 @@ const AcademyView = () => {
   const largeTextLines = isStacked ? 2 : 1
   const { contentMaxWidth } = useResponsive()
   const selectedAcademy = useAuthStore(state => state.selectedAcademy)
-  const isStudent = useAuthStore(state => state.user)?.roles?.includes('Student')
+  const isParentMode = !!useAuthStore(state => state.parentViewMode?.isActive)
   const {
     open,
     user,
@@ -116,7 +117,7 @@ const AcademyView = () => {
             <StudyTimerCard />
           </View>
 
-          {FEATURE_MYWRONGNOTE && isStudent && (
+          {FEATURE_MYWRONGNOTE && (
             <View style={{ marginBottom: 20 }}>
               <MyWrongNoteCard />
             </View>
@@ -152,7 +153,7 @@ const AcademyView = () => {
                         </Text>
                       )}
                     </View>
-
+                    {!isParentMode && (
                     <TouchableOpacity
                       style={[
                         styles.attendBtn,
@@ -180,6 +181,7 @@ const AcademyView = () => {
                           : t('check_in') || '출석하기'}
                       </Text>
                     </TouchableOpacity>
+                    )}
                   </View>
                 </CustomCard>
 
@@ -246,6 +248,7 @@ const AcademyView = () => {
               </View>
 
               <View style={[styles.compactRow, isStacked && styles.stacked]}>
+                {!isParentMode && (
                 <CustomCard
                   containerStyle={cardStyle}
                   style={styles.compactCard}
@@ -263,7 +266,7 @@ const AcademyView = () => {
                     </Text>
                   </View>
                 </CustomCard>
-
+                )}
                 {/* Right Card: 지난 시험 풀기 */}
                 <CustomCard
                   containerStyle={cardStyle}
@@ -302,7 +305,7 @@ const AcademyView = () => {
                   <TouchableOpacity
                     key={item.id || item.code || idx}
                     style={styles.popQuizItemCard}
-                    onPress={() => navigate(Routes.Auth.PopQuizIntro as any, { code: item.code, popQuizStatus: item.popQuizStatus })}
+                    onPress={() => openReceivedPopQuiz(navigate, item, isParentMode)}
                     activeOpacity={0.8}
                   >
                     <View style={styles.popQuizItemIconWrapper}>

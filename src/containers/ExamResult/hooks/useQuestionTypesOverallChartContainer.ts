@@ -16,6 +16,7 @@ type Props = {
     isGetDataResult?: boolean
     useBundle?: boolean
     preloaded?: OverallQuestionTypeData[] | null
+    idLinkAccount?: number
 }
 
 const useQuestionTypesOverallChartContainer = ({
@@ -25,7 +26,8 @@ const useQuestionTypesOverallChartContainer = ({
     chapterId,
     isGetDataResult = true,
     useBundle = false,
-    preloaded
+    preloaded,
+    idLinkAccount
 }: Props) => {
     const [isLoading, setLoading] = useState<boolean>(false)
     const [overallData, setOverallData] = useState<OverallQuestionTypeData[]>([])
@@ -36,7 +38,7 @@ const useQuestionTypesOverallChartContainer = ({
     useEffect(() => {
         // Fetch mode: the screen can stay mounted (tab route), so another exam drops the previous chart and refetches
         if (!useBundle || (examCode && studentExamSessionId)) setOverallData([])
-    }, [examCode, studentExamSessionId])
+    }, [examCode, studentExamSessionId, idLinkAccount])
 
     // Bundle mode: data comes from the results bundle, never fetch here.
     // Same gating as the fetch flow: Math exams only.
@@ -54,11 +56,10 @@ const useQuestionTypesOverallChartContainer = ({
         // A response for previous params (exam or attempt changed meanwhile) is dropped
         let cancelled = false
         const fetchData = async () => {
-            if (!examResultData || examResultData.type !== SubjectType.Math || checkData(overallData) || !isGetDataResult)
+            if (chapterId || !examCode || !examResultData || examResultData.type !== SubjectType.Math || checkData(overallData) || !isGetDataResult)
                 return
             setLoading(true)
             try {
-                if (chapterId) return
                 const res = await getOverallQuestionTypesResultsApi(examCode, +(studentExamSessionId || 0))
                 if (!cancelled) setOverallData(res.data?.data?.slice(0, 6) ?? [])
             } catch (error) {
@@ -70,7 +71,7 @@ const useQuestionTypesOverallChartContainer = ({
         return () => {
             cancelled = true
         }
-    }, [useBundle, examCode, isGetDataResult, examResultData?.type, examResultData?.examSessionId, studentExamSessionId, overallData.length === 0])
+    }, [useBundle, examCode, isGetDataResult, examResultData?.type, examResultData?.examSessionId, studentExamSessionId, idLinkAccount, overallData.length === 0])
 
     const myData = useMemo(() => {
         if (!overallData?.length) return [0, 0, 0, 0, 0, 0]

@@ -13,6 +13,7 @@ import { Language, Role } from '../enums'
 import { PauseOrResumeExamRequest } from '../types'
 import { trackErrorStandalone } from '@/hooks/useActivityTracking'
 import { isBlankTextAnswer } from './html'
+import useAuthStore from '@/store/useAuthStore'
 
 export const toast = {
   success: (message: string) =>
@@ -20,8 +21,8 @@ export const toast = {
       type: 'success',
       text1: message
     }),
-  error: (message: string) => {
-    if (message === 'DEMO_BLOCKED' || message === UPDATE_REQUIRED) return;
+  error: (message?: string) => {
+    if (!message || !message.trim() || message === 'DEMO_BLOCKED' || message === UPDATE_REQUIRED) return;
     Toast.show({
       type: 'error',
       text1: message
@@ -123,6 +124,10 @@ export const formatGrade = (grade: number, t: any, language?: string) => {
 }
 
 export const getErrorMessage = (t: TFunction<"translation", undefined>, error: any, defaultErrorMessage?: string): string => {
+    if (error?.isSilent) {
+      return ""
+    }
+
     if (error) {
       trackErrorStandalone(error).catch(() => {})
     }
@@ -131,6 +136,12 @@ export const getErrorMessage = (t: TFunction<"translation", undefined>, error: a
     const errorStatus = error?.response?.status
     if (errorStatus === 401)
         return t("please_log_in_again")
+    if (errorStatus === 403 || errorStatus === 404) {
+        // Problem+json 403/404s (`ParentLinkRequired`, `UserNotInAcademy`, `AccountLinkNotFound`) carry the raw code: translate it.
+        const errorKey = error?.response?.data?.errorKey ?? errorMessage
+        const content = typeof errorKey === "string" ? ErrorMessages[errorKey] : undefined
+        if (content) return t(content)
+    }
     if (errorStatus === 409)
         return t("conflict_error_occurred")
     if(errorStatus === 512)
@@ -150,8 +161,20 @@ export const getErrorMessage = (t: TFunction<"translation", undefined>, error: a
     return defaultErrorMessage || t("an_unexpected_error_has_occurred");
 }
 export const getMessageFromError = (t: TFunction<"translation", undefined>, error: any, defaultErrorMessage?: string): string => {
+    if (error?.isSilent) {
+      return ""
+    }
+
     const message = error?.response?.data?.title
     const errorStatus = error?.response?.status
+    if (errorStatus === 429) {
+        const title = typeof message === "string" ? message.trim() : ""
+        // "Too Many Requests" is the code spelled as the HTTP reason phrase.
+        const content = ErrorMessages[title.replace(/\s+/g, "")]
+        if (content) return t(content)
+        // A sentence is meant for the user; a bare code (one ASCII word) is not.
+        return title && !/^[\w.:-]+$/.test(title) ? title : t("too_many_requests")
+    }
     if(errorStatus === 420 && !!message) {
         const content = ErrorMessages[message]
         if (!content) return message
@@ -392,6 +415,82 @@ export const hasAnyTextualAnswer = (answers?: string[]): boolean => {
 /** True when any answer box is blank: such a text answer must not be submitted. */
 export const hasBlankTextAnswer = (answers?: string[]): boolean =>
   Array.isArray(answers) && answers.some(ans => isTextualAnswerEmpty(ans))
+export const getCurrentRole = (roles?: string[]): Role => {
+  const userRoles = roles || useAuthStore.getState().user?.roles
+  if (!userRoles) return Role.Student
+  return userRoles.includes(Role.Parent) ? Role.Parent : Role.Student
+}
+
+export const checkIsParent = (roles?: string[]): boolean => {
+  return getCurrentRole(roles) === Role.Parent
+}
+
+// A Parent with no Student/Teacher role: the backend refuses it on pop-quiz create/start/end,
+// change-correct-answer and exam taking (403), so those UI paths must be hidden for it.
+export const checkIsPureParent = (roles?: string[]): boolean => {
+  const userRoles = roles || useAuthStore.getState().user?.roles || []
+  return userRoles.includes(Role.Parent) && !userRoles.includes(Role.Student) && !userRoles.includes(Role.Teacher)
+}
+
+export const checkIsStudent = (roles?: string[]): boolean => {
+  return getCurrentRole(roles) === Role.Student
+}
+
+export const checkIsParentMode = (): boolean => {
+  const authState = useAuthStore.getState()
+  const user = authState.user
+  if (authState.parentViewMode?.isActive || checkIsParent(user?.roles)) {
+    return true
+  }
+
+  if (!user?.academyDomain) {
+    try {
+      const useAccountLinkingStore = require('@/store/useAccountLinkingStore').default
+      return !!useAccountLinkingStore.getState().studySpaceSelectedStudent
+    } catch {
+      return false
+    }
+  }
+
+  return false
+}
+
+export const resolveIdLinkAccount = (
+  user?: { academyDomain?: string | null; isLearningSpace?: boolean } | null,
+  parentViewMode?: { isActive?: boolean; linkId?: number | null } | null,
+  getStudySpaceStudentId?: () => number | undefined
+): number | undefined => {
+  // Only a real child link id (> 0) may be sent: the BE treats 0 as "absent" and answers ParentLinkRequired.
+  const validLinkId = (id?: number | null) => (typeof id === 'number' && id > 0 ? id : undefined)
+  const isStudySpace = !user?.academyDomain || !!user?.isLearningSpace
+  if (isStudySpace) {
+    return validLinkId(getStudySpaceStudentId?.())
+  }
+  return parentViewMode?.isActive ? validLinkId(parentViewMode.linkId) : undefined
+}
+
+export const getIdLinkAccount = (): number | undefined => {
+  const state = useAuthStore.getState()
+  return resolveIdLinkAccount(state.user, state.parentViewMode, () => {
+    try {
+      const useAccountLinkingStore = require('@/store/useAccountLinkingStore').default
+      return useAccountLinkingStore.getState().studySpaceSelectedStudent?.id ?? undefined
+    } catch {
+      return undefined
+    }
+  })
+}
+
+export const getIdLinkAccountForPopQuiz = (): number | undefined => {
+  return getIdLinkAccount();
+}
+
+export const timeSpanToMinutes = (time?: string): number => {
+  if (!time) return 0
+  const times = time.split(':')
+  if (times.length !== 3) return 0
+  return +times[0] * 60 + +times[1]
+}
 
 export * from './times'
 export * from './html'

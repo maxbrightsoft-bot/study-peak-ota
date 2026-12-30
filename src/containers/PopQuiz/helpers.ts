@@ -35,3 +35,27 @@ export const navigateToPopQuizList = () => {
   }
 };
 
+/** A parent only views results: a received quiz can be opened once the child has finished it. */
+export const canOpenReceivedPopQuiz = (item: { isFinished?: boolean }, isParent: boolean): boolean =>
+  !isParent || !!item?.isFinished;
+
+/**
+ * Navigates to the child's PopQuiz result directly when viewing as a parent and the child already finished it;
+ * otherwise opens PopQuizIntro (where pure Parents remain blocked from taking unfinished quizzes).
+ */
+export const openReceivedPopQuiz = (
+  navigateFn: (route: any, params?: Record<string, any>) => void,
+  item: { code?: string; isFinished?: boolean; popQuizStatus?: any; solveTarget?: any },
+  isParentMode: boolean
+) => {
+  if (isParentMode && item?.isFinished && item?.code) {
+    navigateFn(Routes.Auth.PopQuizResult, { code: item.code });
+    return;
+  }
+  navigateFn(Routes.Auth.PopQuizIntro, {
+    code: item?.code,
+    ...(item?.popQuizStatus !== undefined ? { popQuizStatus: item.popQuizStatus } : {}),
+    ...(item?.solveTarget !== undefined ? { solveTarget: item.solveTarget } : {}),
+  });
+};
+

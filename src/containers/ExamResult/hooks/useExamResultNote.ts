@@ -37,6 +37,7 @@ interface UseExamResultNoteParams {
     wrongNoteRejectReason?: string
     wrongNoteReviewerName?: string
     wrongNoteReviewedAt?: string
+    idLinkAccount?: number
     onWrongNoteConsumed?: () => void
     /** Shared result link: notes come from the anonymous public route, read-only, no "own notes only" filter. */
     shareLink?: PublicResultLink
@@ -72,7 +73,8 @@ const useExamResultNote = ({
     wrongNoteReviewedAt,
     onWrongNoteConsumed,
     shareLink,
-    onShareLinkError
+    onShareLinkError,
+    idLinkAccount
 }: UseExamResultNoteParams) => {
 
     const { t } = useTranslation()
@@ -291,7 +293,7 @@ const useExamResultNote = ({
             }
         }
         load()
-    }, [openNoteDialog, isStudentExamNote, dialogSessionId, activeQuestionId, t])
+    }, [openNoteDialog, isStudentExamNote, dialogSessionId, activeQuestionId, idLinkAccount, t])
 
     const findQuestion = useCallback(
         (questionId?: number) =>
@@ -527,7 +529,11 @@ const useExamResultNote = ({
         } else {
             if (studentTextbookSessionId) {
                 setNotesFilter(
-                    { ...DEFAULT_NOTE_FILTER, studentTextbookSessionId }
+                    {
+                        ...DEFAULT_NOTE_FILTER,
+                        studentTextbookSessionId,
+                        ...(idLinkAccount ? { idLinkAccount } : {})
+                    }
                 )
             } else {
                 // H1: a student's notes of one attempt in one page (web: 100), so every question's #n is complete.
@@ -536,13 +542,14 @@ const useExamResultNote = ({
                         ...DEFAULT_NOTE_FILTER,
                         ...(isStudent ? { pageSize: STUDENT_EXAM_NOTE_PAGE_SIZE } : {}),
                         examCode,
-                        studentExamSessionId
+                        studentExamSessionId,
+                        ...(idLinkAccount ? { idLinkAccount } : {})
                     }
                 )
             }
         }
         // G4: another attempt of the same exam is another filter.
-    }, [isShareLink, user?.id, isStudent, examCode, studentExamSessionId, studentTextbookSessionId])
+    }, [isShareLink, user?.id, isStudent, examCode, studentExamSessionId, studentTextbookSessionId, idLinkAccount])
 
     // One-shot per navigation: open the editor on the question handed over by My Wrong Note.
     useEffect(() => {

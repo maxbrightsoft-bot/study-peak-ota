@@ -10,7 +10,8 @@ const mockSubscribe = jest.fn((_p: unknown, _n: string, _g: Getter) => Promise.r
 const mockUnsubscribe = jest.fn((_p: unknown, _n: string, _g: Getter) => Promise.resolve())
 const mockAuthState = {
   pusher: { id: 'pusher' } as object | null,
-  user: { id: 12, academyDomain: 'sample' },
+  user: { id: 12, academyDomain: 'sample' } as { id: number; academyDomain: string; roles?: string[] },
+  parentViewMode: null as { linkId: number } | null,
   selectedAcademy: null as { domain: string } | null,
   subscribeChannel: mockSubscribe,
   unsubscribeChannelSafe: mockUnsubscribe
@@ -104,6 +105,56 @@ describe('useAnnouncementRealtime', () => {
     mount()
     expect(mockSubscribe).not.toHaveBeenCalled()
     mockAuthState.pusher = saved
+  })
+})
+
+describe('useAnnouncementRealtime: another child', () => {
+  test('empties the bell and reads the count of the new child, on the same subscription', () => {
+    mockAuthState.parentViewMode = { linkId: 1 }
+    const renderer = mount()
+    expect(mockActions.refreshUnread).toHaveBeenCalledTimes(1)
+    mockAuthState.parentViewMode = { linkId: 2 }
+    act(() => renderer.update(createElement(Host)))
+    expect(mockActions.reset).toHaveBeenCalledTimes(1)
+    expect(mockActions.refreshUnread).toHaveBeenCalledTimes(2)
+    expect(mockSubscribe).toHaveBeenCalledTimes(1)
+    expect(mockUnsubscribe).not.toHaveBeenCalled()
+    act(() => renderer.unmount())
+    mockAuthState.parentViewMode = null
+  })
+})
+
+describe('useAnnouncementRealtime: first child', () => {
+  const pick = (roles: string[]) => {
+    mockAuthState.user = { ...mockAuthState.user, roles }
+    const renderer = mount()
+    mockActions.refreshUnread.mockClear()
+    mockAuthState.parentViewMode = { linkId: 1 }
+    act(() => renderer.update(createElement(Host)))
+    const reads = mockActions.refreshUnread.mock.calls.length
+    act(() => renderer.unmount())
+    mockAuthState.parentViewMode = null
+    mockAuthState.user = { id: 12, academyDomain: 'sample' }
+    return reads
+  }
+
+  test('reads the count once, whether or not the bell was waiting for a child', () => {
+    expect(pick(['Parent'])).toBe(1)
+    expect(pick(['Student'])).toBe(1)
+  })
+
+  test('a student who becomes a parent in the same update gets the count of the child', () => {
+    mockAuthState.user = { ...mockAuthState.user, roles: ['Student'] }
+    const renderer = mount()
+    mockActions.refreshUnread.mockClear()
+    mockAuthState.user = { ...mockAuthState.user, roles: ['Parent'] }
+    mockAuthState.parentViewMode = { linkId: 1 }
+    act(() => renderer.update(createElement(Host)))
+    expect(mockActions.reset).toHaveBeenCalledTimes(1)
+    expect(mockActions.refreshUnread).toHaveBeenCalledTimes(1)
+    act(() => renderer.unmount())
+    mockAuthState.parentViewMode = null
+    mockAuthState.user = { id: 12, academyDomain: 'sample' }
   })
 })
 

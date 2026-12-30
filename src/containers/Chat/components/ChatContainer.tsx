@@ -82,6 +82,7 @@ const ChatContainer = ({
   const [isFocused, setIsFocused] = useState(false)
   const { selectedItem, handleUploadImage: handleUpdateUploadImage, openDialog: openUpdateDialog, openConfirmDialog, toggleConfirmDialog, toggleDialog: toggleUpdateDialog, selectedFile } = useDialog()
   const flatListRef = useRef<FlatList>(null)
+  const isParentMode = !!useAuthStore(state => state.parentViewMode?.isActive)
   const disabled = isCompleted || isSending
   const filterMessage = useMemo(() => {
     let prevTime = 0
@@ -124,13 +125,18 @@ const ChatContainer = ({
   return (
     <SlideDrawerRoot visible={open} onClose={onClose}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={onClose}>
-          <Ionicons name="close" size={20} color={palette.grey[900]} />
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={onClose}
+          activeOpacity={0.7}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+        >
+          <Ionicons name="close" size={24} color={palette.grey[900]} />
         </TouchableOpacity>
         <View>
-          <Text style={{ fontSize: 16, fontWeight: 600, color: '#222222' }}>{t('ask_a_question')}</Text>
+          <Text style={{ fontSize: 16, fontWeight: '600', color: '#222222' }}>{t('ask_a_question')}</Text>
         </View>
-        <View></View>
+        <View style={{ width: 40 }} />
       </View>
       <KeyboardAvoidingView
         keyboardVerticalOffset={0}
@@ -226,7 +232,7 @@ const ChatContainer = ({
               />
             )}
           </View>
-
+          {!isParentMode && (
           <View style={styles.footerWrapper}>
             <View style={[styles.footer, isFocused && styles.footerFocused]}>
               <View style={styles.actionGroup}>
@@ -285,6 +291,7 @@ const ChatContainer = ({
               </TouchableOpacity>
             </View>
           </View>
+          )}
           {openSketchCanvasDialog && (
             <SketchCanvas
               t={t}
@@ -435,8 +442,10 @@ const styles = ScaledSheet.create({
     flex: 1
   },
   backButton: {
-    flexDirection: 'row',
-    alignItems: 'center'
+    width: '40@ms',
+    height: '40@ms',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   header: {
     flexDirection: 'row',

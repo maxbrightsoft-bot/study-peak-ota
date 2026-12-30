@@ -1,13 +1,19 @@
 import { useEffect } from 'react'
-import { getAccessToken, getAcademyDomain, getLearningSpace } from '@/utils/helpers'
-import { initSocket, updateSocketToken } from '@/services'
+import { getAccessToken, getAcademyDomain, getLearningSpace, checkIsParent } from '@/utils/helpers'
+import { initSocket, updateSocketToken, disconnectSocket } from '@/services'
 import { ensureValidToken } from '@/services/api/apiClient'
 import useAuthStore from '@/store/useAuthStore'
 
 export const useSocketInit = () => {
   const user = useAuthStore(state => state.user)
+  const isParent = checkIsParent(user?.roles ?? [])
 
   useEffect(() => {
+    if (!user?.id || isParent) {
+      disconnectSocket()
+      return
+    }
+
     let socketInstance: any = null
     let authRetryCount = 0
     let retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -88,5 +94,5 @@ export const useSocketInit = () => {
         socketInstance.off('connect_error', handleConnectError)
       }
     }
-  }, [user?.id, user?.academyDomain])
+  }, [user?.id, user?.academyDomain, isParent])
 }

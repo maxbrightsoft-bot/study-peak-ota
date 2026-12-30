@@ -1,5 +1,5 @@
 import qs from 'qs'
-import axios, { AxiosInstance } from 'axios'
+import axios, { AxiosError, AxiosInstance } from 'axios'
 import {
   ACADEMY_DOMAIN,
   ACCESS_TOKEN,
@@ -19,7 +19,10 @@ import { decodeJwtPayload, getAccessToken, getRefreshToken } from '@/utils/helpe
 import { apiBootstrapRefreshToken, apiRefreshToken, apiRevokeToken } from '@/containers/Login/apiClients/authTokenService';
 import { updateSocketToken } from '@/services/socket';
 import { getSessionEpoch } from '@/services/auth/sessionEpoch';
+import { isAcademySwitchInFlight } from '@/services/auth/academySwitchState';
+import { recordTokenRotation } from '@/services/auth/tokenRotation';
 import { discardRefreshTokenIfRestored } from '@/services/auth/deviceBinding';
+import { ErrorMessageCodes } from '../../utils/constants/error'
 import useAuthStore from '@/store/useAuthStore';
 import useAppStore from '@/store/useAppStore';
 import { applyMockAdapter } from '@/demoData/mockInterceptor';
@@ -28,6 +31,9 @@ import { getGuestAcademyHeaders, getGuestSession, GuestSession, isGuestAcademyOn
 import { expireGuestSession } from '@/containers/GuestExam/utils/guestNavigation';
 import { applyVersionHeaders } from './versionHeaders';
 import { isOwnApiUrl, isSessionSwitching, shouldExpireGuestOn401 } from './sessionGuard';
+import { currentScreen, reset } from '@/navigators/NavigationHelpers';
+import { Routes } from '@/navigators/RouteName';
+import { Role } from '@/utils/enums';
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -39,6 +45,8 @@ declare module 'axios' {
     guestIgnoreUnauthorized?: boolean
     /** Set by the interceptor when the request runs on the guest token. */
     isGuestRequest?: boolean
+    /** Set by the interceptor on every request: the academy stored when it was sent (see readStoredAcademy). */
+    __storedAcademy?: string
   }
 }
 
@@ -123,8 +131,18 @@ export const executeTokenRefresh = async (): Promise<string> => {
         throw new Error('Session ended during refresh');
       }
 
+      // Another session's tokens were stored while this ran (an academy switch's login): never write the
+      // previous session's rotated tokens over them. Not a rejection: nobody is logged out.
+      if ((await getRefreshToken()) !== currentRefreshToken) {
+        apiRevokeToken(newRefreshToken, requestDomain, requestIsLearningSpace).catch(() => {});
+        const storedAccessToken = await getAccessToken();
+        if (!storedAccessToken) throw new Error('Session changed during refresh');
+        return storedAccessToken;
+      }
+
       await setDataStorage(ACCESS_TOKEN, newAccessToken);
       await setDataStorage(REFRESH_TOKEN, newRefreshToken);
+      recordTokenRotation({ accessToken: newAccessToken, refreshToken: newRefreshToken, replacedRefreshToken: currentRefreshToken });
 
       updateSocketToken(newAccessToken);
 
@@ -146,6 +164,13 @@ export const executeTokenRefresh = async (): Promise<string> => {
 
   return refreshPromise;
 };
+
+/**
+ * Settles once the token refresh in flight (if any) has finished, whatever its outcome.
+ * A session switch waits for it before bumping the epoch, so the rotated tokens are stored, not revoked.
+ */
+export const waitForPendingTokenRefresh = (): Promise<void> =>
+  refreshPromise ? refreshPromise.then(() => {}, () => {}) : Promise.resolve();
 
 
 const isAccessTokenValid = (accessToken: string | null): boolean => {
@@ -207,6 +232,7 @@ const bootstrapRefreshTokenIfNeeded = async (
       }
 
       await setDataStorage(REFRESH_TOKEN, newRefreshToken);
+      recordTokenRotation({ accessToken: currentAccessToken, refreshToken: newRefreshToken, replacedRefreshToken: null });
       return newRefreshToken;
     } catch (err: any) {
       if (__DEV__) {
@@ -272,6 +298,257 @@ export const ensureValidToken = async (thresholdSeconds = 300): Promise<string |
   return currentAccessToken;
 };
 
+type ApiErrorBody = { errorKey?: unknown; title?: unknown; code?: unknown; message?: unknown; instance?: unknown }
+
+/** The backend error code: `errorKey` first (problem+json), then the legacy fields. */
+export const getApiErrorCode = (data: unknown): string | undefined => {
+  if (typeof data === 'string') return data
+  if (!data || typeof data !== 'object') return undefined
+  const body = data as ApiErrorBody
+  const code = [body.errorKey, body.title, body.code, body.message, body.instance].find(
+    (value): value is string => typeof value === 'string' && value.length > 0
+  )
+  return code
+}
+
+/** `AccountLinkNotFound` on a request that ran as a linked child (it carried `idLinkAccount`): the child was unlinked. */
+export function shouldHandleUnlinkedChild(error: AxiosError): boolean {
+  const params = error.config?.params as { idLinkAccount?: unknown } | undefined
+  if (params?.idLinkAccount == null) return false
+  return getApiErrorCode(error.response?.data) === ErrorMessageCodes.AccountLinkNotFound
+}
+
+const RANKING_URL_PATTERN = /\/?ranking-data(\?|$)/
+
+/**
+ * A pure Parent called a parent-view endpoint without a usable child: 403 `ParentLinkRequired`, or 420 `RoleIsMissing`
+ * on the ranking endpoints (they answer that instead, ruling R7).
+ */
+export function isParentLinkRequiredError(error: AxiosError): boolean {
+  const code = getApiErrorCode(error.response?.data)
+  if (code === ErrorMessageCodes.ParentLinkRequired) return true
+  if (code !== ErrorMessageCodes.RoleIsMissing || error.response?.status !== 420) return false
+  if (!RANKING_URL_PATTERN.test(error.config?.url ?? '')) return false
+  return !!useAuthStore.getState().user?.roles?.includes(Role.Parent)
+}
+
+/** One recovery per burst: parallel `AccountLinkNotFound` errors share the same refresh and Home reset. */
+let unlinkRecovery: Promise<void> | null = null
+/** Every link that answered `AccountLinkNotFound` during the current burst. */
+let unlinkedLinkIds = new Set<number>()
+
+/** The study-space child picker keeps its own copy of the links: take the unlinked ones out of it too. */
+const dropStudySpaceLinks = (linkIds: number[]) => {
+  // Required lazily, as in useAuthStore: the store's api clients import this module.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { default: useAccountLinkingStore } = require('@/store/useAccountLinkingStore') as typeof import('@/store/useAccountLinkingStore')
+  const { studySpaceLinkedStudents, studySpaceSelectedStudent, setStudySpaceLinkedStudents } = useAccountLinkingStore.getState()
+  const isAffected =
+    (!!studySpaceSelectedStudent && linkIds.includes(studySpaceSelectedStudent.id)) ||
+    studySpaceLinkedStudents.some((item) => linkIds.includes(item.id))
+  if (!isAffected) return
+  // Clears the selected child too when it was one of the dropped links.
+  setStudySpaceLinkedStudents(studySpaceLinkedStudents.filter((item) => !linkIds.includes(item.id)))
+}
+
+const recoverFromUnlinkedChild = (unlinkedLinkId: number | null): Promise<void> => {
+  if (unlinkedLinkId !== null) unlinkedLinkIds.add(unlinkedLinkId)
+  if (unlinkRecovery) return unlinkRecovery
+  unlinkRecovery = (async () => {
+    try {
+      const epoch = getSessionEpoch()
+      const currentUser = useAuthStore.getState().user
+      if (currentUser) {
+        // A failed refresh must not replace the original error: the caller still gets the axios error.
+        try {
+          await useAuthStore.getState().setUserCustom(currentUser, { background: true })
+        } catch {}
+      }
+      // Logged out or switched account while refreshing: the reset belongs to a session that is gone.
+      if (getSessionEpoch() !== epoch || !useAuthStore.getState().user) return
+      // The list could not be reloaded, so setUserCustom kept the previous one: it still holds the unlinked child,
+      // which would keep answering AccountLinkNotFound. Drop it (every link of the burst).
+      const linkIds = [...unlinkedLinkIds]
+      if (useAuthStore.getState().linkedStudentsLoadFailed && linkIds.length) {
+        linkIds.forEach((linkId) => useAuthStore.getState().dropLinkedStudent(linkId))
+        dropStudySpaceLinks(linkIds)
+      }
+      if (currentScreen() !== Routes.Auth.Home) {
+        reset(Routes.Auth.Home)
+      }
+    } finally {
+      unlinkRecovery = null
+      unlinkedLinkIds = new Set<number>()
+    }
+  })()
+  return unlinkRecovery
+}
+
+/** `ParentLinkRequired` refreshes the linked students at most once per window; no Home reset (a parent without children would loop). */
+const PARENT_LINK_REFRESH_INTERVAL_MS = 30_000
+// Per session: a logout or switch bumps the epoch, so the next session's first ParentLinkRequired refreshes at once.
+let lastParentLinkRefresh: { at: number; epoch: number } | null = null
+
+const refreshAfterParentLinkRequired = () => {
+  const now = Date.now()
+  const epoch = getSessionEpoch()
+  if (lastParentLinkRefresh?.epoch === epoch && now - lastParentLinkRefresh.at < PARENT_LINK_REFRESH_INTERVAL_MS) return
+  const currentUser = useAuthStore.getState().user
+  if (!currentUser) return
+  lastParentLinkRefresh = { at: now, epoch }
+  useAuthStore.getState().setUserCustom(currentUser, { background: true }).catch(() => {})
+}
+
+/** The stored academy (domain and learning-space flag) as one comparable value. */
+const toStoredAcademy = (academyDomain: string | null, learningSpace: string | null): string =>
+  JSON.stringify([academyDomain || '', learningSpace || '']);
+
+const readStoredAcademy = async (): Promise<string> =>
+  toStoredAcademy(await getDataStorage(ACADEMY_DOMAIN), await getDataStorage(LEARNING_SPACE));
+
+const isAcademyChanged = async (config: { __storedAcademy?: string }): Promise<boolean> =>
+  config.__storedAcademy !== undefined && config.__storedAcademy !== (await readStoredAcademy());
+
+/**
+ * Replays a request after a 401 with the stored token. A request sent while another academy was stored (an academy
+ * switch stored the next session meanwhile) is never replayed, whoever set its academy header (storage or the
+ * caller, e.g. getInfo or the Pusher authorizer): the stored token now belongs to the next academy, and the body and
+ * ids to the previous one. It fails silently instead (no toast, no logout, no recovery).
+ */
+const replayWithStoredSession = async (error: ApiError, accessToken: string) => {
+  const originalRequest = error.config!;
+  // Checked again here: an academy switch may have stored the next session while the refresh ran.
+  if (await isAcademyChanged(originalRequest)) {
+    error.isSilent = true;
+    return Promise.reject(error);
+  }
+  originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+  return (originalRequest.__instance || api)(originalRequest);
+};
+
+type ApiError = AxiosError & {
+  isSilent?: boolean
+  config?: AxiosError['config'] & { _retry?: boolean; __epoch?: number; __instance?: AxiosInstance }
+}
+
+/** Response error handler shared by `api` and `apiUpload` (exported for tests). */
+export const handleApiResponseError = async (error: ApiError): Promise<unknown> => {
+  const status = error?.response?.status;
+  const originalRequest = error?.config;
+  const isGuestCall = !!(originalRequest?.isGuestRequest || originalRequest?.guestPublic)
+  // A guest (nobody signed in) has no student session to refresh or log out of.
+  const isGuestActive = !!getGuestSession() && !useAuthStore.getState().user
+
+  if (status === 401 && originalRequest?.isGuestRequest && !originalRequest?.guestIgnoreUnauthorized) {
+    // A late 401 from an earlier child's token must not clear the session that is active now.
+    if (shouldExpireGuestOn401(originalRequest?.headers?.Authorization as string | undefined, getGuestSession()?.token)) {
+      await expireGuestSession();
+    }
+  } else if (status === 401 && originalRequest && !isGuestCall && !isGuestActive) {
+    // 401s sent with the revoked token while the account switches: no refresh (that would use the
+    // previous account's refresh token) and no logout; the switch stores the new session itself.
+    if (isSessionSwitching()) {
+      return Promise.reject(error);
+    }
+    // Sent under an earlier session (switched or logged out since): never replay it with the new account's token.
+    if (originalRequest.__epoch !== undefined && originalRequest.__epoch !== getSessionEpoch()) {
+      return Promise.reject(error);
+    }
+    const currentUser = useAuthStore.getState().user;
+    if (!currentUser) {
+      return Promise.reject(error);
+    }
+    if (originalRequest._retry) {
+      await useAuthStore.getState().logout();
+      return Promise.reject(error);
+    }
+
+    originalRequest._retry = true;
+
+    // Sent while another academy was stored: neither replayed nor refreshed (see replayWithStoredSession).
+    if (await isAcademyChanged(originalRequest)) {
+      error.isSilent = true;
+      return Promise.reject(error);
+    }
+
+    // Skip refresh if another in-flight refresh already stored a newer token
+    const sentAuth = originalRequest.headers?.Authorization as string | undefined;
+    const sentToken = sentAuth?.startsWith('Bearer ') ? sentAuth.slice(7) : null;
+    const latestToken = await getAccessToken();
+    if (latestToken && latestToken !== sentToken) {
+      return replayWithStoredSession(error, latestToken);
+    }
+
+    try {
+      const newAccessToken = await executeTokenRefresh();
+      return replayWithStoredSession(error, newAccessToken);
+    } catch (refreshErr: any) {
+      if (refreshErr?.config) {
+        delete refreshErr.config.data;
+        if (refreshErr.config.headers) {
+          delete refreshErr.config.headers.Authorization;
+        }
+      }
+      return Promise.reject(refreshErr);
+    }
+  }
+  if (__DEV__) {
+    console.log('[API ERR]', error?.config?.method?.toUpperCase(), error?.config?.url, status, error?.message);
+  }
+
+  // Sent under an earlier session, or answered while an academy switch is putting the next one in place: the
+  // recovery would reload (and reset to Home) the session the user is leaving, over the one being stored.
+  const isStaleForRecovery =
+    (originalRequest?.__epoch !== undefined && originalRequest.__epoch !== getSessionEpoch()) || isAcademySwitchInFlight();
+
+  if (isStaleForRecovery && (shouldHandleUnlinkedChild(error) || isParentLinkRequiredError(error))) {
+    error.isSilent = true;
+  } else if (shouldHandleUnlinkedChild(error)) {
+    error.isSilent = true;
+    const linkId = Number((error.config?.params as { idLinkAccount?: unknown } | undefined)?.idLinkAccount);
+    await recoverFromUnlinkedChild(Number.isFinite(linkId) ? linkId : null);
+  } else if (isParentLinkRequiredError(error)) {
+    error.isSilent = true;
+    refreshAfterParentLinkRequired();
+  }
+
+  if (status === 426) {
+    const data = error?.response?.data as { code?: string; latestVersion?: string; title?: unknown; message?: unknown } | undefined;
+    if (__DEV__) {
+      console.log({ data });
+    }
+
+    if (data?.code === STORE_UPDATE_REQUIRED) {
+      useAppStore.getState().setNeedsForceUpdate(true);
+      useAppStore.getState().setLatestVersionName(data.latestVersion || '');
+    } else if (data?.code === OTA_UPDATE_REQUIRED) {
+      if (!useAppStore.getState().isUpdatingOta) {
+        useAppStore.getState().triggerOtaCheck();
+      }
+    }
+
+    if (data) {
+      data.title = undefined;
+      data.message = undefined;
+    }
+    error.message = UPDATE_REQUIRED;
+    return Promise.reject(error);
+  }
+
+  const skipStatuses = [401, 403, 404, 400, 422, 426, 512]
+  if (status === undefined || !skipStatuses.includes(status)) {
+    trackErrorStandalone(error, {
+      metaData: {
+        status,
+        url: error?.config?.url,
+        method: error?.config?.method,
+      },
+    })
+  }
+
+  return Promise.reject(error)
+}
+
 ;[api, apiUpload].forEach((i) =>
   i.interceptors.request.use(
     async (config: any) => {
@@ -308,14 +585,15 @@ export const ensureValidToken = async (thresholdSeconds = 300): Promise<string |
           config.headers.Authorization = `Bearer ${token}`
         }
 
-        const authState = useAuthStore.getState()
-        const currentUser = authState.user
-        const academyDomain = currentUser ? currentUser.academyDomain : await getDataStorage(ACADEMY_DOMAIN)
-        const isLearningSpace = currentUser ? !!currentUser.isLearningSpace : !!(await getDataStorage(LEARNING_SPACE)) === true
+        const academyDomain = await getDataStorage(ACADEMY_DOMAIN)
+        const isLearningSpace = !academyDomain
+        // Recorded whoever sets the academy headers: a 401 is never replayed once another academy is stored.
+        config.__storedAcademy = toStoredAcademy(academyDomain, await getDataStorage(LEARNING_SPACE))
 
         if ((academyDomain && !isLearningSpace) && config.headers[AcademyHeaders] == undefined) config.headers[AcademyHeaders] = `${academyDomain}`
         if (isLearningSpace && config.headers[NoAcademyHeaders] == undefined) config.headers[NoAcademyHeaders] = `${isLearningSpace}`
       }
+      if (config.__storedAcademy === undefined) config.__storedAcademy = await readStoredAcademy()
       if (language) config.headers[LanguageHeaders] = `${language}`
 
       applyVersionHeaders(config.headers);
@@ -337,101 +615,6 @@ export const ensureValidToken = async (thresholdSeconds = 300): Promise<string |
       (response: any) => {
         return response
       },
-      async (error: any) => {
-        const status = error?.response?.status;
-        const originalRequest = error?.config;
-        const isGuestCall = !!(originalRequest?.isGuestRequest || originalRequest?.guestPublic)
-        // A guest (nobody signed in) has no student session to refresh or log out of.
-        const isGuestActive = !!getGuestSession() && !useAuthStore.getState().user
-
-        if (status === 401 && originalRequest?.isGuestRequest && !originalRequest?.guestIgnoreUnauthorized) {
-          // A late 401 from an earlier child's token must not clear the session that is active now.
-          if (shouldExpireGuestOn401(originalRequest?.headers?.Authorization, getGuestSession()?.token)) {
-            await expireGuestSession();
-          }
-        } else if (status === 401 && originalRequest && !isGuestCall && !isGuestActive) {
-          // 401s sent with the revoked token while the account switches: no refresh (that would use the
-          // previous account's refresh token) and no logout; the switch stores the new session itself.
-          if (isSessionSwitching()) {
-            return Promise.reject(error);
-          }
-          // Sent under an earlier session (switched or logged out since): never replay it with the new account's token.
-          if (originalRequest.__epoch !== undefined && originalRequest.__epoch !== getSessionEpoch()) {
-            return Promise.reject(error);
-          }
-          const currentUser = useAuthStore.getState().user;
-          if (!currentUser) {
-            return Promise.reject(error);
-          }
-          if (originalRequest._retry) {
-            await useAuthStore.getState().logout();
-            return Promise.reject(error);
-          }
-
-          originalRequest._retry = true;
-
-          // Skip refresh if another in-flight refresh already stored a newer token
-          const sentAuth = originalRequest.headers?.Authorization as string | undefined;
-          const sentToken = sentAuth?.startsWith('Bearer ') ? sentAuth.slice(7) : null;
-          const latestToken = await getAccessToken();
-          if (latestToken && latestToken !== sentToken) {
-            originalRequest.headers.Authorization = `Bearer ${latestToken}`;
-            return (originalRequest.__instance || api)(originalRequest);
-          }
-
-          try {
-            const newAccessToken = await executeTokenRefresh();
-            originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
-            return (originalRequest.__instance || api)(originalRequest);
-          } catch (refreshErr: any) {
-            if (refreshErr?.config) {
-              delete refreshErr.config.data;
-              if (refreshErr.config.headers) {
-                delete refreshErr.config.headers.Authorization;
-              }
-            }
-            return Promise.reject(refreshErr);
-          }
-        }
-        if (__DEV__) {
-          console.log('[API ERR]', error?.config?.method?.toUpperCase(), error?.config?.url, status, error?.message);
-        }
-
-        if (status === 426) {
-          const data = error?.response?.data;
-          if (__DEV__) {
-            console.log({ data });
-          }
-
-          if (data?.code === STORE_UPDATE_REQUIRED) {
-            useAppStore.getState().setNeedsForceUpdate(true);
-            useAppStore.getState().setLatestVersionName(data.latestVersion || '');
-          } else if (data?.code === OTA_UPDATE_REQUIRED) {
-            if (!useAppStore.getState().isUpdatingOta) {
-              useAppStore.getState().triggerOtaCheck();
-            }
-          }
-
-          if (error.response?.data) {
-            error.response.data.title = undefined;
-            error.response.data.message = undefined;
-          }
-          error.message = UPDATE_REQUIRED;
-          return Promise.reject(error);
-        }
-
-        const skipStatuses = [401, 403, 404, 400, 422, 426, 512]
-        if (!skipStatuses.includes(status)) {
-          trackErrorStandalone(error, {
-            metaData: {
-              status,
-              url: error?.config?.url,
-              method: error?.config?.method,
-            },
-          })
-        }
-
-        return Promise.reject(error)
-      }
+      handleApiResponseError
     )
   )

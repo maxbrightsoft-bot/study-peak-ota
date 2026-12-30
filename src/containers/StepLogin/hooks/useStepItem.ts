@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GRADE_OPTIONS } from "../configs/constants";
-import { navigate } from "@/navigators/NavigationHelpers";
+import { resetToHome } from "@/navigators/NavigationHelpers";
 import { getErrorMessage, toast } from "@/utils/helpers";
 import useAuthStore from "@/store/useAuthStore";
 import { checkEmailApi, checkPhoneNumberApi, updateInfoLogin } from "../apiClients/authService";
@@ -132,7 +132,7 @@ const useStepItem = ({ values, errors, setFieldTouched }: Props) => {
       setUser({ ...res.data, isNotEnoughStatements: false })
 
       setTimeout(() => {
-        navigate(Routes.Auth.Home)
+        resetToHome()
       }, 100)
 
     } catch (error: any) {

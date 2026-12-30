@@ -1,6 +1,7 @@
 import type { AxiosRequestConfig } from "axios";
 import { api } from "@/services/api/apiClient";
 import { BASE_URL } from "@/utils/constants";
+import { getIdLinkAccount } from "@/utils/helpers";
 import { PauseOrResumeExamRequest, StudentAnswerRequest } from "@/utils/types";
 import type { GuestSession } from "@/containers/GuestExam/utils/guestSession";
 
@@ -34,10 +35,15 @@ export const answerQuestionExam = (
     withGuestSession(guestSession, studentExamSessionId ? { params: { studentExamSessionId } } : {}, config)
   );
 
-export const getExamResult = (examCode?: string, studentExamSessionId?: number | string) =>
-  api.get(`${EXAM_SESSION_URL}/${examCode}/results`, {
-    params: studentExamSessionId ? { studentExamSessionId } : undefined,
+export const getExamResult = (examCode?: string, studentExamSessionId?: number | string) => {
+  const idLinkAccount = getIdLinkAccount();
+  return api.get(`${EXAM_SESSION_URL}/${examCode}/results`, {
+    params: {
+      ...(studentExamSessionId ? { studentExamSessionId } : {}),
+      ...(idLinkAccount ? { idLinkAccount } : {}),
+    },
   });
+};
 
 export const getStudentExamResultPercentages = (examCode: string, studentExamSessionId?: number | string) =>
   api.get(`${EXAM_SESSION_URL}/${examCode}/results/percentages`, {
@@ -46,10 +52,15 @@ export const getStudentExamResultPercentages = (examCode: string, studentExamSes
 
 export const finishExam = (code?: string, guestSession?: GuestSession, config?: AxiosRequestConfig) =>
   api.post(`${EXAM_SESSION_URL}/${code}/finish`, undefined, withGuestSession(guestSession, {}, config))
-export const getResults = (code: string, studentExamSessionId?: number | string) =>
-  api.get(`${EXAM_SESSION_URL}/${code}/results`, {
-    params: { studentExamSessionId }
+export const getResults = (code: string, studentExamSessionId?: number | string) => {
+  const idLinkAccount = getIdLinkAccount();
+  return api.get(`${EXAM_SESSION_URL}/${code}/results`, {
+    params: {
+      studentExamSessionId,
+      ...(idLinkAccount ? { idLinkAccount } : {}),
+    }
   });
+};
 
 export const getResultsLongTimeSpend = (code: string) => api.get(`${EXAM_SESSION_URL}/${code}/results/longTimeSpend`)
 export const getResultsEffectSize = (code: string) => api.get(`${EXAM_SESSION_URL}/${code}/results/effectSize`)

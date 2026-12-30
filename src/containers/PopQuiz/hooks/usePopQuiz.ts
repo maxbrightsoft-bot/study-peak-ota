@@ -4,7 +4,7 @@ import { useState, useCallback } from 'react';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import useAuthStore from '@/store/useAuthStore';
 import { useTranslation } from 'react-i18next';
-import { toast } from '@/utils/helpers';
+import { toast, checkIsPureParent } from '@/utils/helpers';
 import { ExamStatus } from '@/utils/enums';
 import { Routes } from '@/navigators/RouteName';
 
@@ -61,7 +61,8 @@ const usePopQuiz = () => {
   }, [t]);
 
   const handleStatusChange = useCallback(async (status: ExamStatus) => {
-    if (!selectedQuiz) return;
+    // start / end are Teacher/Student only (a pure Parent gets 403).
+    if (!selectedQuiz || checkIsPureParent()) return;
     setActionLoading(true);
     try {
       if (status === ExamStatus.InProgress) {
@@ -116,6 +117,7 @@ const usePopQuiz = () => {
   const setLoadingGlobal = useAuthStore(state => state.setLoading);
 
   const proceedOpenModalAndCompleteLive = async () => {
+    if (checkIsPureParent()) return;
     const activeQuiz = recentQuizzes.find((q: any) => q.popQuizStatus === ExamStatus.InProgress);
     if (activeQuiz) {
       setLoadingGlobal(true);
@@ -133,6 +135,7 @@ const usePopQuiz = () => {
   };
 
   const handleCreateNewPopQuiz = useCallback(async () => {
+    if (checkIsPureParent()) return;
     const activeQuiz = recentQuizzes.find((q: any) => q.popQuizStatus === ExamStatus.InProgress);
     if (activeQuiz) {
       setIsOpenConfirmEnd(true);

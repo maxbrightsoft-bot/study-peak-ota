@@ -1,4 +1,23 @@
 export const ErrorMessages: any = {
+    InvalidOrExpiredCode: "invalid_or_expired_code",
+    AlreadyLinked: "already_linked",
+    AccountLinkNotFound: "account_link_not_found",
+    CannotLinkToYourself: "cannot_link_to_yourself",
+    LinkRequestExpired: "link_request_expired",
+    LinkRequestPending: "link_request_pending",
+    LinkAlreadyProcessed: "link_already_processed",
+    LinkAlreadyAccepted: "link_already_accepted",
+    LinkAlreadyRejected: "link_already_rejected",
+    LinkIdRequired: "link_id_required",
+    AcademyIdsRequired: "academy_ids_required",
+    NoEligibleAcademiesFound: "no_eligible_academies_found",
+    InvalidOrExpiredShareToken: "invalid_or_expired_share_token",
+    LinkNotSubmitted: "link_not_submitted",
+    LinkNotApprovedByStudent: "link_not_approved_by_student",
+    RoleIsMissing: "role_is_missing",
+    UserRequired: "user_required",
+    ParentLinkRequired: "parent_link_required",
+    UserNotInAcademy: "user_not_in_academy",
     SuperAdministratorsCannotCreateAcademyRequest: "super_administrators_cannot_create_academy_request",
     AcademyRequestRoleIsInvalid: "academy_request_role_is_invalid",
     TheUserAlreadyExistInTheAcademyWithRole: "user_already_exists_in_academy_with_role",
@@ -36,9 +55,29 @@ export const ErrorMessages: any = {
     StudentExamSessionsDoNotMatch: "student_exam_sessions_do_not_match",
     DuplicatedStudentExamSessions: "duplicated_student_exam_sessions",
     InvalidPopQuizStatus: "invalid_pop_quiz_status",
-    PopQuizAlreadyUsed: "PopQuizAlreadyUsed"
+    PopQuizAlreadyUsed: "PopQuizAlreadyUsed",
+    TooManyRequests: "too_many_requests"
 }
 export enum ErrorMessageCodes {
+    InvalidOrExpiredCode = "InvalidOrExpiredCode",
+    AlreadyLinked = "AlreadyLinked",
+    AccountLinkNotFound = "AccountLinkNotFound",
+    CannotLinkToYourself = "CannotLinkToYourself",
+    LinkRequestExpired = "LinkRequestExpired",
+    LinkRequestPending = "LinkRequestPending",
+    LinkAlreadyProcessed = "LinkAlreadyProcessed",
+    LinkAlreadyAccepted = "LinkAlreadyAccepted",
+    LinkAlreadyRejected = "LinkAlreadyRejected",
+    LinkIdRequired = "LinkIdRequired",
+    AcademyIdsRequired = "AcademyIdsRequired",
+    NoEligibleAcademiesFound = "NoEligibleAcademiesFound",
+    InvalidOrExpiredShareToken = "InvalidOrExpiredShareToken",
+    LinkNotSubmitted = "LinkNotSubmitted",
+    LinkNotApprovedByStudent = "LinkNotApprovedByStudent",
+    RoleIsMissing = "RoleIsMissing",
+    UserRequired = "UserRequired",
+    ParentLinkRequired = "ParentLinkRequired",
+    UserNotInAcademy = "UserNotInAcademy",
     SuperAdministratorsCannotCreateAcademyRequest = "SuperAdministratorsCannotCreateAcademyRequest",
     AcademyRequestRoleIsInvalid = "AcademyRequestRoleIsInvalid",
     TheUserAlreadyExistInTheAcademyWithRole = "TheUserAlreadyExistInTheAcademyWithRole",
@@ -76,7 +115,8 @@ export enum ErrorMessageCodes {
     StudentExamSessionsDoNotMatch = "StudentExamSessionsDoNotMatch",
     DuplicatedStudentExamSessions = "DuplicatedStudentExamSessions",
     InvalidPopQuizStatus = "InvalidPopQuizStatus",
-    PopQuizAlreadyUsed = "PopQuizAlreadyUsed"
+    PopQuizAlreadyUsed = "PopQuizAlreadyUsed",
+    TooManyRequests = "TooManyRequests"
 }
 
 export const INVALID_CODE_FORMAT = "INVALID_CODE_FORMAT";

@@ -9,6 +9,7 @@ import {
   markAnnouncementReadApi
 } from '@/containers/Announcements/apiClients'
 import { AnnouncementReadFilter } from '@/containers/Announcements/configs/enums'
+import { isMissingParentLink } from '@/utils/helpers/parentLinkRole'
 import {
   applyDeleted,
   applyReceived,
@@ -62,6 +63,11 @@ const hasAcademy = () => {
   return !!(selectedAcademy?.domain || user?.academyDomain) && !!user?.id
 }
 
+const missingParentLink = () => {
+  const { user, parentViewMode } = useAuthStore.getState()
+  return isMissingParentLink(user?.roles, parentViewMode?.linkId)
+}
+
 const isReadParam = (filter: AnnouncementReadFilter): boolean | undefined =>
   filter === AnnouncementReadFilter.All ? undefined : filter === AnnouncementReadFilter.Read
 
@@ -75,7 +81,7 @@ const useAnnouncementStore = create<AnnouncementStore>()(
     ...initialState,
 
     load: async (filter) => {
-      if (!hasAcademy()) return
+      if (!hasAcademy() || missingParentLink()) return
       const readFilter = filter ?? get().readFilter
       const id = ++listVersion
       set((state) => {
@@ -112,7 +118,7 @@ const useAnnouncementStore = create<AnnouncementStore>()(
 
     loadMore: async () => {
       const { isLoading, page, totalPages, readFilter } = get()
-      if (isLoading || page >= totalPages || !hasAcademy()) return
+      if (isLoading || page >= totalPages || !hasAcademy() || missingParentLink()) return
       const id = listVersion
       set((state) => {
         state.isLoading = true
@@ -139,7 +145,7 @@ const useAnnouncementStore = create<AnnouncementStore>()(
     },
 
     refreshUnread: async () => {
-      if (!hasAcademy()) return
+      if (!hasAcademy() || missingParentLink()) return
       const session = sessionVersion
       try {
         const { data } = await getUnreadAnnouncementCountApi()

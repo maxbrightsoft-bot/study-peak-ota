@@ -30,6 +30,7 @@ const FILTERS = [
 const AnnouncementList = ({ onClose }: AnnouncementListProps) => {
   const { t } = useTranslation()
   const isStudentUser = useAuthStore((state) => !!state.user?.roles?.includes(Role.Student))
+  const isParentMode = !!useAuthStore((state) => state.parentViewMode?.isActive)
   const items = useAnnouncementStore((state) => state.items)
   const unread = useAnnouncementStore((state) => state.unread)
   const readFilter = useAnnouncementStore((state) => state.readFilter)
@@ -83,7 +84,9 @@ const AnnouncementList = ({ onClose }: AnnouncementListProps) => {
       view={announcementView(item, t, isStudentUser)}
       timeAgo={announcementTimeAgo(item, t)}
       isRead={item.isRead}
-      onPress={() => open(item)}
+      onPress={() => {
+        if (!isParentMode) open(item)
+      }}
     />
   )
 
@@ -108,9 +111,11 @@ const AnnouncementList = ({ onClose }: AnnouncementListProps) => {
     <View style={styles.container}>
       <View style={styles.toolbar}>
         <Text style={styles.unreadText}>{t('you_have_n_unread_messages', { n: unread })}</Text>
-        <TouchableOpacity onPress={handleMarkAllRead} disabled={unread === 0} hitSlop={8}>
-          <Text style={[styles.markAll, unread === 0 && styles.markAllDisabled]}>{t('mark_as_read')}</Text>
-        </TouchableOpacity>
+        {!isParentMode && (
+          <TouchableOpacity onPress={handleMarkAllRead} disabled={unread === 0} hitSlop={8}>
+            <Text style={[styles.markAll, unread === 0 && styles.markAllDisabled]}>{t('mark_as_read')}</Text>
+          </TouchableOpacity>
+        )}
       </View>
       <View style={styles.filters}>
         {FILTERS.map(({ value, label }) => {

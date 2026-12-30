@@ -6,23 +6,29 @@ import {
   Pusher,
   PusherChannel,
   PusherEvent,
+  PusherMember,
 } from "@pusher/pusher-websocket-react-native";
 import {
-  AcademyHeaders,
   BASE_URL,
-  NoAcademyHeaders,
   PUSHER_CONFIG,
   ACCESS_TOKEN,
   REFRESH_TOKEN,
   ACADEMY_DOMAIN,
+  AcademyHeaders,
   LEARNING_SPACE,
+  NoAcademyHeaders,
   REDIRECT_URL,
   APPLE_USER_KEY,
   DEMO_MODE_STORAGE_KEY,
   DEMO_SESSION_BACKUP_STORAGE_KEY,
+  getBiometricStorageKey,
 } from "@/utils/constants";
+import { clearRecentBiometricAuth } from "@/utils/biometricSession";
 import { getRefreshToken } from "@/utils/helpers";
-import { bumpSessionEpoch } from "@/services/auth/sessionEpoch";
+import { bumpSessionEpoch, getSessionEpoch } from "@/services/auth/sessionEpoch";
+import { trackLogout } from "@/services/auth/logoutState";
+import { clearTokenRotationBefore } from "@/services/auth/tokenRotation";
+import { isAcademySwitchInFlight } from "@/services/auth/academySwitchState";
 import { discardRefreshTokenIfRestored } from "@/services/auth/deviceBinding";
 import { apiRevokeToken } from "@/containers/Login/apiClients/authTokenService";
 import {
@@ -38,6 +44,9 @@ import { GoogleSignin } from "@react-native-google-signin/google-signin";
 import { disconnectSocket } from "@/services/socket";
 import { toast } from "@/utils/helpers";
 import crashlytics from '@react-native-firebase/crashlytics'
+import { ParentLinkResponse, getLinkedStudentsForParentApi } from "@/containers/AccountLinking/apiClients";
+import { Role } from "@/utils/enums";
+import { getDataStorage } from "@/utils/storage";
 
 interface EventHandler<T = any> {
   eventName: string;
@@ -45,6 +54,20 @@ interface EventHandler<T = any> {
 }
 
 const channelHandlersRegistry = new Map<string, Set<any>>();
+
+export interface SubscribeOptions {
+  onMemberRemoved?: (member: PusherMember) => void;
+  onSubscriptionSucceeded?: (data?: any) => void;
+}
+
+export interface ParentViewModeState {
+  isActive: boolean;
+  linkId: number | null;
+  studentSuperId?: number | null;
+  studentName: string | null;
+  studentEmail: string | null;
+  studentAcademyDomain: string | null;
+}
 
 interface StoreState {
   isLoading: boolean;
@@ -73,10 +96,30 @@ interface StoreState {
   isDemoMode: boolean;
   isWeakPassword: boolean;
   activeEventHandlers: Record<string, EventHandler[]>;
+  parentViewMode: ParentViewModeState | null;
+  selectedStudentSuperId: number | null;
+  linkedStudents: ParentLinkResponse[];
+  isUserCustomLoaded: boolean;
+  /** The last `linked-students` call failed: the parent runs without a child until a retry succeeds. */
+  linkedStudentsLoadFailed: boolean;
+  hasConfirmedWarning: boolean;
+  isMustChangePasswordDismissed: boolean;
 }
 
 interface StoreActions {
   setUser: (user: UserResponse | null) => void;
+  /**
+   * Stores the user and (for a parent) reloads the linked children. The latest call wins over earlier ones still
+   * loading. `background` (error recovery): writes the user that is current then, not the one passed in, is skipped if
+   * a different user is signed in by then, and never wins over a foreground call (login, switch, retry).
+   */
+  setUserCustom: (user: UserResponse | null, opts?: { background?: boolean }) => Promise<void>;
+  setParentViewMode: (viewMode: ParentViewModeState | null) => void;
+  setSelectedStudentSuperId: (id: number | null) => void;
+  setLinkedStudents: (students: ParentLinkResponse[]) => void;
+  /** Removes an unlinked child (by link id) from the kept list; clears the selection if it pointed at it. */
+  dropLinkedStudent: (linkId: number) => void;
+  syncParentLinkedStudents: (signal?: AbortSignal) => Promise<ParentLinkResponse[]>;
   setHasConsented: (value: boolean) => void;
   setIsDemoMode: (value: boolean) => void;
   setAcademies: (academies: AcademyResponse[]) => void;
@@ -97,15 +140,13 @@ interface StoreActions {
   setActiveTimerSeconds: (seconds: number | undefined) => void;
   setIsOpenTimerDialog: (isOpen: boolean) => void;
 
-  initializePusher: (
-    academyDomain: string,
-    isLearningSpace: boolean
-  ) => Promise<Pusher>;
+  initializePusher: (academyDomain?: string, isLearningSpace?: boolean) => Promise<Pusher>;
 
   subscribeChannel: (
     pusher: Pusher,
     channelName: string,
-    getEventHandlers: EventHandler[] | (() => EventHandler[])
+    getEventHandlers: EventHandler[] | (() => EventHandler[]),
+    options?: SubscribeOptions
   ) => Promise<PusherChannel>;
 
   unsubscribeChannelSafe: (
@@ -122,6 +163,8 @@ interface StoreActions {
   logout: () => Promise<void>;
   setHasSeenTutorial: (value: boolean) => void;
   setWeakPassword: (value: boolean) => void;
+  setHasConfirmedWarning: (value: boolean) => void;
+  setIsMustChangePasswordDismissed: (value: boolean) => void;
 }
 
 type AuthStore = StoreState & StoreActions;
@@ -137,6 +180,49 @@ const runPusherSerialized = <T>(task: () => Promise<T>): Promise<T> => {
   const run = pusherLifecycleQueue.then(task, task);
   pusherLifecycleQueue = run.then(() => undefined, () => undefined);
   return run;
+};
+
+// setUserCustom calls so far (all, and foreground only): a call writes only if no call that supersedes it started.
+let setUserCustomCalls = 0;
+let foregroundSetUserCustomCalls = 0;
+const computeParentViewMode = (
+  studentsList: ParentLinkResponse[],
+  academyDomain?: string | null,
+  selectedStudentSuperId?: number | null
+): ParentViewModeState => {
+  if (studentsList.length === 0) {
+    return {
+      isActive: true,
+      linkId: null,
+      studentSuperId: null,
+      studentName: null,
+      studentEmail: null,
+      studentAcademyDomain: academyDomain || null,
+    };
+  }
+  const matchedChild = selectedStudentSuperId
+    ? studentsList.find((item) => item.studentSuperId === selectedStudentSuperId)
+    : undefined;
+  if (!matchedChild) {
+    const firstChild = studentsList[0];
+    return {
+      isActive: true,
+      linkId: firstChild.id,
+      studentSuperId: firstChild.studentSuperId || null,
+      studentName: firstChild.studentName || null,
+      studentEmail: firstChild.studentEmail || null,
+      studentAcademyDomain: academyDomain || null,
+    };
+  }
+
+  return {
+    isActive: true,
+    linkId: matchedChild.id,
+    studentSuperId: matchedChild.studentSuperId || null,
+    studentName: matchedChild.studentName || null,
+    studentEmail: matchedChild.studentEmail || null,
+    studentAcademyDomain: academyDomain || null,
+  };
 };
 
 const useAuthStore = create<AuthStore>()(
@@ -165,10 +251,167 @@ const useAuthStore = create<AuthStore>()(
       isDemoMode: false,
       isWeakPassword: false,
       activeEventHandlers: {},
+      parentViewMode: null,
+      selectedStudentSuperId: null,
+      linkedStudents: [],
+      isUserCustomLoaded: false,
+      linkedStudentsLoadFailed: false,
+      hasConfirmedWarning: false,
+      isMustChangePasswordDismissed: false,
 
       setUser: (user) => {
         set((state) => {
           state.user = user;
+          state.isUserCustomLoaded = true;
+        });
+      },
+
+      setUserCustom: async (user, opts) => {
+        const background = !!opts?.background;
+        const call = ++setUserCustomCalls;
+        const foregroundCall = background ? foregroundSetUserCustomCalls : ++foregroundSetUserCustomCalls;
+        // A newer call started while this one loaded: its result is the one to keep.
+        const isSuperseded = () =>
+          foregroundCall !== foregroundSetUserCustomCalls || (background && call !== setUserCustomCalls);
+        if (!user) {
+          set((state) => {
+            state.user = null;
+            state.linkedStudents = [];
+            state.parentViewMode = null;
+            state.selectedStudentSuperId = null;
+            state.isUserCustomLoaded = true;
+            state.linkedStudentsLoadFailed = false;
+          });
+          return;
+        }
+
+        // The session this load belongs to: a logout or account switch while it awaits must not restore this user.
+        const epoch = getSessionEpoch();
+        let studentsList: ParentLinkResponse[] = [];
+        let newParentViewMode: ParentViewModeState | null = null;
+        const selectedStudentSuperId = get().selectedStudentSuperId;
+
+        const isParent = user?.roles?.includes(Role.Parent);
+        let linkedStudentsLoadFailed = false;
+        if (isParent) {
+          try {
+            const response = await getLinkedStudentsForParentApi();
+            studentsList = response.data?.data || [];
+            newParentViewMode = computeParentViewMode(
+              studentsList,
+              user.academyDomain,
+              selectedStudentSuperId
+            );
+          } catch (error) {
+            // Status or message only: the axios error carries the request headers (Authorization).
+            const e = error as { response?: { status?: number }; message?: string };
+            console.error("Failed to fetch linked children:", e?.response?.status ?? e?.message);
+            linkedStudentsLoadFailed = true;
+            const previous = get();
+            const isSameSession =
+              previous.isUserCustomLoaded &&
+              previous.user?.id === user.id &&
+              (previous.user?.academyDomain || '') === (user.academyDomain || '') &&
+              !!previous.user?.isLearningSpace === !!user.isLearningSpace;
+            if (isSameSession) {
+              // A refresh of a parent already on screen in the same academy: keep the list and child it shows;
+              // only flag the failure. After an academy switch the old list does not apply: first-load branch.
+              studentsList = previous.linkedStudents;
+              // A child switch within this academy picked another child of the kept list: show that one.
+              // A kept list without that child (e.g. empty after a failed first load) keeps the previous view mode.
+              const isChildChanged =
+                !!selectedStudentSuperId &&
+                selectedStudentSuperId !== previous.parentViewMode?.studentSuperId &&
+                previous.linkedStudents.some((s) => s.studentSuperId === selectedStudentSuperId);
+              newParentViewMode = isChildChanged
+                ? computeParentViewMode(previous.linkedStudents, user.academyDomain, selectedStudentSuperId)
+                : previous.parentViewMode
+                ? { ...previous.parentViewMode, studentAcademyDomain: user.academyDomain || null }
+                : null;
+            } else {
+              // First load: never leave the parent on the loading overlay; finish without a child, retry later (useLayoutApp).
+              studentsList = [];
+              newParentViewMode = null;
+            }
+          }
+        }
+
+        // Stale: the session ended or changed while linked-students was in flight (success or failure).
+        if (getSessionEpoch() !== epoch || isSuperseded()) return;
+        // A background reload keeps whatever user is signed in now (never an object captured earlier).
+        const latestUser = get().user;
+        if (background && latestUser?.id !== user.id) return;
+        const userToStore = background && latestUser ? latestUser : user;
+
+        set((state) => {
+          state.user = userToStore;
+          if (isParent) {
+            state.linkedStudents = studentsList;
+            state.parentViewMode = newParentViewMode;
+            // Keep the picked child across a failed load so the retry returns to the same child.
+            if (!linkedStudentsLoadFailed) {
+              state.selectedStudentSuperId = newParentViewMode?.studentSuperId || null;
+            }
+          } else {
+            state.parentViewMode = null;
+            state.selectedStudentSuperId = null;
+          }
+          state.linkedStudentsLoadFailed = linkedStudentsLoadFailed;
+          state.isUserCustomLoaded = true;
+        });
+      },
+
+      setLinkedStudents: (students) => {
+        const currentUser = get().user;
+        const selectedStudentSuperId = get().selectedStudentSuperId;
+        const newParentViewMode = computeParentViewMode(
+          students,
+          currentUser?.academyDomain,
+          selectedStudentSuperId
+        );
+
+        set((state) => {
+          state.linkedStudents = students;
+          state.parentViewMode = newParentViewMode;
+          state.selectedStudentSuperId = newParentViewMode?.studentSuperId || null;
+        });
+      },
+
+      dropLinkedStudent: (linkId) => {
+        set((state) => {
+          const remaining = state.linkedStudents.filter((item) => item.id !== linkId);
+          state.linkedStudents = remaining;
+          if (state.parentViewMode?.linkId === linkId) {
+            // The shown child was unlinked: show the first child left, if any.
+            const nextViewMode = remaining.length
+              ? computeParentViewMode(remaining, state.user?.academyDomain, null)
+              : null;
+            state.parentViewMode = nextViewMode;
+            state.selectedStudentSuperId = nextViewMode?.studentSuperId || null;
+          }
+        });
+      },
+
+      syncParentLinkedStudents: async (signal?: AbortSignal) => {
+        const epoch = getSessionEpoch();
+        const response = await getLinkedStudentsForParentApi(signal);
+        // A logout or switch while this awaited: the list belongs to the session that is gone.
+        if (getSessionEpoch() !== epoch) return [];
+        const studentsList = response.data?.data || [];
+        get().setLinkedStudents(studentsList);
+        return studentsList;
+      },
+
+      setSelectedStudentSuperId: (id) => {
+        set((state) => {
+          state.selectedStudentSuperId = id;
+        });
+      },
+
+      setParentViewMode: (viewMode) => {
+        set((state) => {
+          state.parentViewMode = viewMode;
+          state.selectedStudentSuperId = viewMode?.studentSuperId || null;
         });
       },
 
@@ -192,6 +435,16 @@ const useAuthStore = create<AuthStore>()(
       setHasSeenTutorial: (value) => {
         set((state) => {
           state.hasSeenTutorial = value
+        })
+      },
+      setHasConfirmedWarning: (value) => {
+        set((state) => {
+          state.hasConfirmedWarning = value
+        })
+      },
+      setIsMustChangePasswordDismissed: (value) => {
+        set((state) => {
+          state.isMustChangePasswordDismissed = value
         })
       },
 
@@ -222,6 +475,10 @@ const useAuthStore = create<AuthStore>()(
       },
 
       setSelectAcademy: (academy = null) => {
+        try {
+          const useAccountLinkingStore = require('@/store/useAccountLinkingStore').default;
+          useAccountLinkingStore?.getState()?.resetStudySpaceState?.(true);
+        } catch {}
         set((state) => {
           state.selectedAcademy = academy;
         });
@@ -278,7 +535,7 @@ const useAuthStore = create<AuthStore>()(
         });
       },
 
-      initializePusher: async (academyDomain, isLearningSpace) => {
+      initializePusher: async (academyDomain?: string, isLearningSpace?: boolean) => {
         // Skip Pusher trong Demo Mode
         const { isDemoMode } = get();
         if (isDemoMode) {
@@ -371,7 +628,7 @@ const useAuthStore = create<AuthStore>()(
         });
       },
 
-      subscribeChannel: async (pusher, channelName, getEventHandlers) => {
+      subscribeChannel: async (pusher, channelName, getEventHandlers, options) => {
         if (!pusher || !isPusherConnected || isPusherDisconnecting) {
           return undefined as any;
         }
@@ -386,11 +643,18 @@ const useAuthStore = create<AuthStore>()(
 
           const existing = pusher?.getChannel?.(channelName);
           if (existing) {
+            if (options?.onSubscriptionSucceeded) {
+              existing.onSubscriptionSucceeded = options.onSubscriptionSucceeded;
+              if (existing.members?.size > 0) {
+                options.onSubscriptionSucceeded(existing);
+              }
+            }
             return existing;
           }
 
           const channel = await pusher.subscribe({
             channelName,
+            ...options,
             onEvent: (event: PusherEvent) => {
               try {
                 const handlerGetters = channelHandlersRegistry.get(channelName);
@@ -503,8 +767,24 @@ const useAuthStore = create<AuthStore>()(
           return logoutPromise;
         }
 
-        logoutPromise = (async () => {
-          bumpSessionEpoch();
+        // Settles once storage is cleared and the user is gone, before the Google / Pusher teardown: what an overtaken
+        // login or switch waits for (trackLogout below). From then on a new session may sign in, and its own logout
+        // must run in full: this logout stops being "the logout in progress" (the teardown goes on alone).
+        let thisLogout: Promise<void> | null = null;
+        const releaseLogout = () => {
+          if (logoutPromise === thisLogout) logoutPromise = null;
+        };
+        let markSessionCleared: () => void = () => {};
+        const sessionCleared = new Promise<void>((resolve) => {
+          markSessionCleared = () => {
+            releaseLogout();
+            resolve();
+          };
+        });
+        thisLogout = logoutPromise = (async () => {
+          // Rotations are kept per epoch: the bump hides this session's, which a switch overtaken by this logout
+          // still reads (getTokenRotationsOfEpoch) to revoke the refresh tokens it rotated.
+          const logoutEpoch = bumpSessionEpoch();
           await discardRefreshTokenIfRestored();
           const { pusher, channel, disconnectPusher, clearCrashlyticsUser, user } = get();
 
@@ -535,8 +815,14 @@ const useAuthStore = create<AuthStore>()(
             DEMO_MODE_STORAGE_KEY,
             DEMO_SESSION_BACKUP_STORAGE_KEY,
           ].filter((key): key is string => typeof key === 'string');
+          const biometricKey = getBiometricStorageKey(user?.superId);
+          if (biometricKey) keysToRemove.push(biometricKey);
+          clearRecentBiometricAuth();
           await AsyncStorage.multiRemove(keysToRemove);
-
+          try {
+            const useAccountLinkingStore = require('@/store/useAccountLinkingStore').default;
+            useAccountLinkingStore?.getState()?.reset?.();
+          } catch {}
           set(() => ({
             isLoading: false,
             user: null,
@@ -550,7 +836,15 @@ const useAuthStore = create<AuthStore>()(
             channel: undefined,
             isDemoMode: false,
             hasConsented: false,
+            parentViewMode: null,
+            selectedStudentSuperId: null,
+            linkedStudents: [],
+            isUserCustomLoaded: false,
+            linkedStudentsLoadFailed: false,
+            hasConfirmedWarning: false,
+            isMustChangePasswordDismissed: false,
           }));
+          markSessionCleared();
 
           try {
             const { setDemoMode } = require('@/demoData/mockInterceptor');
@@ -571,12 +865,24 @@ const useAuthStore = create<AuthStore>()(
             });
           }
 
+          // Needs no "signed in again" guard: nothing between markSessionCleared() and this call awaits, so the Google
+          // sign-out is always started before any waiting flow (or a new sign-in) can resume. Keep it that way: an
+          // await added above would let a new Google sign-in start first and be signed out here.
           await GoogleSignin.signOut().catch(() => { });
-          await disconnectPusher(pusher, channel).catch(() => { });
-          disconnectSocket();
+          // Signed in again during the teardown: the Pusher client (a singleton), the socket and the store's
+          // connection state belong to the new session now. Checked right before each step.
+          const isSignedInAgain = () => !!get().user;
+          if (!isSignedInAgain()) await disconnectPusher(pusher, channel).catch(() => { });
+          if (!isSignedInAgain()) disconnectSocket();
+          // The signed-out session keeps no rotation history: only epochs before this logout's are dropped, so a new
+          // session's rotations survive. A switch overtaken by this logout still reads it (and clears it itself after).
+          if (!isAcademySwitchInFlight()) clearTokenRotationBefore(logoutEpoch);
         })().finally(() => {
-          logoutPromise = null;
+          markSessionCleared();
+          releaseLogout();
         });
+        // A login or switch overtaken by this logout cleans up only once storage is cleared (useLogin, academySwitch).
+        trackLogout(sessionCleared);
 
         return logoutPromise;
       },
@@ -588,10 +894,12 @@ const useAuthStore = create<AuthStore>()(
         user: state.user,
         academies: state.academies,
         selectedAcademy: state.selectedAcademy,
+        parentViewMode: state.parentViewMode,
+        selectedStudentSuperId: state.selectedStudentSuperId,
         language: state.language,
         hasConsented: state.hasConsented,
         hasSeenTutorial: state.hasSeenTutorial,
-        isDemoMode: state.isDemoMode,
+        isDemoMode: state.isDemoMode
       }),
     }
   )

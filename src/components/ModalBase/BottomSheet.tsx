@@ -1,4 +1,4 @@
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { StyleProp, Text, TouchableOpacity, View, ViewStyle, StyleSheet, ScrollView } from 'react-native'
 import { ReactNode } from 'react'
 import { ScaledSheet } from 'react-native-size-matters'
 import { Ionicons } from '@expo/vector-icons'
@@ -14,10 +14,11 @@ interface PropsBottomSheet {
   titleChildren?: ReactNode
   closeChildren?: ReactNode
   scrollable?: boolean
+  styleContainer?: StyleProp<ViewStyle>
 }
 
 function BottomSheet(props: PropsBottomSheet) {
-  const { isVisible, onClose, children, title, titleChildren, closeChildren, scrollable = false } = props
+  const { isVisible, onClose, children, title, titleChildren, closeChildren, scrollable = false, styleContainer } = props
   const { isLoading } = useAuthStore()
 
   return (
@@ -25,7 +26,7 @@ function BottomSheet(props: PropsBottomSheet) {
       isVisible={isVisible}
       onClose={onClose}
       position="bottom"
-      styleContainer={styles.container}
+      styleContainer={[styles.container, styleContainer]}
     >
       <View style={styles.header}>
         {titleChildren ?? <Text style={styles.title}>{title}</Text>}

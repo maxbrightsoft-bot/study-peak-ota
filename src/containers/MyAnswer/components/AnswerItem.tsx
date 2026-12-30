@@ -6,6 +6,7 @@ import { View, Text, TouchableOpacity } from 'react-native';
 import { AnswerItemProps } from '../configs/types';
 import { palette, red } from '@/theme/colors';
 import { ScaledSheet } from 'react-native-size-matters'
+import useAuthStore from '@/store/useAuthStore'
 
 import ConfidenceIcon from '@/components/ConfidenceIcon'
 const AnswerItem: FC<AnswerItemProps> = ({
@@ -19,6 +20,7 @@ const AnswerItem: FC<AnswerItemProps> = ({
   readOnly = false,
 }) => {
   const { t } = useTranslation();
+  const isParentMode = !!useAuthStore(state => state.parentViewMode?.isActive)
 
   const isSelected = !!data.selectedAnswers?.length || !!data.textualAnswers?.length;
 
@@ -222,7 +224,7 @@ const AnswerItem: FC<AnswerItemProps> = ({
       </View>
 
       {/* Read-only (shared result link): no Q&A / Note buttons. */}
-      {!readOnly && (
+      {!readOnly && !isParentMode && (
         <View style={styles.footer}>
           <TouchableOpacity style={styles.footerButton} onPress={() => onCreateQuestion?.(data)}>
             <Ionicons name="chatbubbles-outline" size={16} color="#4B5563" />

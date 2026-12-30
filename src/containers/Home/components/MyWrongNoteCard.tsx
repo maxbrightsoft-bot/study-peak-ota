@@ -9,6 +9,7 @@ import CustomCard from '@/components/Card/CustomCard'
 import useAuthStore from '@/store/useAuthStore'
 import { navigate } from '@/navigators/NavigationHelpers'
 import { Routes } from '@/navigators/RouteName'
+import useAuthStore from '@/store/useAuthStore'
 import { getMyWrongNoteSummaryApi } from '@/containers/MyWrongNote/apiClients'
 import { deadlineChip, isDeadlineNear, resolveDeadlineState } from '@/containers/MyWrongNote/configs/helpers'
 import useNowTick from '@/containers/MyWrongNote/hooks/useNowTick'
@@ -19,6 +20,7 @@ import { MyWrongNoteSummaryResponse } from '@/containers/MyWrongNote/configs/typ
 const MyWrongNoteCard = () => {
   const { t } = useTranslation()
   const academyDomain = useAuthStore((s) => s.selectedAcademy?.domain || s.user?.academyDomain)
+  const linkId = useAuthStore(state => state.parentViewMode?.linkId) // A parent switched to another child: load again
   const [summary, setSummary] = useState<MyWrongNoteSummaryResponse | undefined>()
 
   // Feature flag off (404) or any error: the card simply does not render.
@@ -36,7 +38,7 @@ const MyWrongNoteCard = () => {
       return () => {
         active = false
       }
-    }, [academyDomain])
+    }, [academyDomain, linkId])
   )
 
   // Tick once a minute while the next deadline is inside the due-soon window (hook runs before the early return).

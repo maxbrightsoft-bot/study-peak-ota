@@ -27,6 +27,9 @@ jest.mock('@/containers/PopQuiz/helpers', () => ({
   getSolveTargetLabel: jest.fn(() => ''),
   navigateToPopQuizList: jest.fn()
 }))
+jest.mock('@/utils/helpers', () => ({
+  checkIsParent: jest.fn(() => false)
+}))
 
 type TestNode = { type: unknown; props: Record<string, unknown> }
 type TestRoot = { findAll: (predicate: (node: TestNode) => boolean) => TestNode[] }

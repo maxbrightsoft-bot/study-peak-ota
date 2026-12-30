@@ -17,7 +17,7 @@ const AcademyInvitation = () => {
     isLoadingAcademy,
     errorMessage,
     navigation,
-    accessToken
+    hasSession
   } = useAcademyInvitation();
 
   return (
@@ -56,13 +56,13 @@ const AcademyInvitation = () => {
             style={styles.button}
             icon="login"
             onPress={() =>
-              !accessToken
+              !hasSession
                 ? navigation.navigate(Routes.UnAuth.Login)
                 : navigation.navigate(Routes.Auth.Home)
             }
           >
             <Text style={styles.buttonText}>
-              {!accessToken ? t("login") : t("home")}
+              {!hasSession ? t("login") : t("home")}
             </Text>
           </Button>
         </View>

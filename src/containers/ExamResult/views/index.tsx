@@ -2,7 +2,7 @@ import { palette, TYPO } from '@/theme'
 import { Action, NoteResponse, Question, RestartTextbookRequest } from '@/utils/types'
 import { FontAwesome, FontAwesome5, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Platform, Pressable, Text, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, Platform, Pressable, StatusBar, Text, TouchableOpacity, View } from 'react-native'
 import { ScaledSheet, ms } from 'react-native-size-matters'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ExamStatusView, Role } from '@/utils/enums'
@@ -75,13 +75,17 @@ type Props = {
    * No action is offered (restart, Q&A, note writing, wrong-note hub, history, print). Pass `studentExamSessionId`.
    */
   shareLink?: PublicResultLink
-  /** Every failed public call of the shared result (bundle, notes). The screen decides what to show. */
+  /** Every failed public call of the shared result (b
+   * undle, notes). The screen decides what to show. */
   onShareLinkError?: (error: PublicLinkError) => void
+  customHeader?: React.ReactNode
 }
 
-const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, mergedIds, initialTab, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed, shareLink, onShareLinkError }: Props) => {
-  // Both chapter and textbook results share the same textbook UI branches
+const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, mergedIds, initialTab, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed, shareLink, onShareLinkError, customHeader }: Props) => {
   const insets = useSafeAreaInsets()
+  const topInset = Math.max(insets?.top || 0, Platform.OS === 'android' ? (StatusBar.currentHeight || 0) : 0)
+  const isParentMode = !!useAuthStore(state => state.parentViewMode?.isActive)
+  // Both chapter and textbook results share the same textbook UI branches
   const chapterId = chapterIdProp || textbookId
   const isShareLink = !!shareLink
   const user = useAuthStore(state => state.user)
@@ -467,7 +471,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     setSelectedNoteView(undefined)
   }
 
-  const { useBundle, overallBundle } = examResultData
+  const { useBundle, overallBundle, idLinkAccount } = examResultData
 
   const overallChartContainer = useOverallChartContainer({
     examCode: examCode ?? '',
@@ -475,7 +479,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     code: code ?? '',
     chapterId: chapterId ?? 0,
     useBundle,
-    preloaded: overallBundle?.overall
+    preloaded: overallBundle?.overall,
+    idLinkAccount
   })
 
   const categoriesOverallChartContainer = useCategoriesOverallChartContainer({
@@ -484,7 +489,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     studentExamSessionId,
     chapterId: chapterId ?? 0,
     useBundle,
-    preloaded: overallBundle?.overallCategories
+    preloaded: overallBundle?.overallCategories,
+    idLinkAccount
   })
 
   const subcategoriesOverallChartContainer = useCategoriesOverallChartContainer({
@@ -494,7 +500,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     chapterId: chapterId ?? 0,
     useSubcategories: true,
     useBundle,
-    preloaded: overallBundle?.overallSubcategories
+    preloaded: overallBundle?.overallSubcategories,
+    idLinkAccount
   })
 
   const questionTypesOverallChartContainer = useQuestionTypesOverallChartContainer({
@@ -503,7 +510,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     studentExamSessionId,
     chapterId: chapterId ?? 0,
     useBundle,
-    preloaded: overallBundle?.overallQuestionTypes
+    preloaded: overallBundle?.overallQuestionTypes,
+    idLinkAccount
   })
 
   const overallTimeChartContainer = useOverallTimeChartContainer({
@@ -511,10 +519,9 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     studentExamSessionId,
     chapterId: chapterId ?? 0,
     useBundle,
-    preloaded: overallBundle?.questionTimes
+    preloaded: overallBundle?.questionTimes,
+    idLinkAccount
   })
-
-
 
   const [mountedTabs, setMountedTabs] = useState<Set<ExamStatusView>>(() => new Set([examStatusView]))
 
@@ -558,8 +565,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
     handleOpenNoteDialogCreateNoteRef.current()
   }, [])
 
-  // Shared link: notes are read-only (no edit / delete).
-  const noteItemActions: Action<NoteResponse>[] = useMemo(() => isShareLink ? [] : [
+  // Shared link or parent mode: notes are read-only (no edit / delete).
+  const noteItemActions: Action<NoteResponse>[] = useMemo(() => (isParentMode || isShareLink) ? [] : [
     {
       label: 'edit_note',
       startIcon: <Ionicons name="create-outline" size={19} color={palette.grey[700]} />,
@@ -707,7 +714,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
           />
         </View>
       )}
-      {FEATURE_MYWRONGNOTE && isStudent && !isShareLink && !chapterId && !!resultData?.examSessionId && !isWrongNoteHandover && (
+      {FEATURE_MYWRONGNOTE && !isShareLink && !chapterId && !!resultData?.examSessionId && !isWrongNoteHandover && (
         <TouchableOpacity
           style={[
             styles.wrongNoteLink,
@@ -782,6 +789,8 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
 
   const isPending =
     showPendingLoader && !chapterId && !!(examCode || code) && !resultData && !examResultData.errorMessage
+  const hasPendingError =
+    showPendingLoader && !chapterId && !resultData && !textbookResult && !!examResultData.errorMessage
 
   return (
     <>
@@ -790,255 +799,288 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
         <ActivityIndicator size="large" color={palette.main[500]} />
       </View>
     )}
-    <SlideDrawerRoot visible={isScreenFocused && (!!resultData || !!textbookResult || (examStatusView === ExamStatusView.Comments && !!(examSessionId || examCode || code)))} onClose={onClose || (() => navigate(Routes.Auth.Home))} backgroundColor={palette.grey[100]}>
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={onClose || (() => navigate(Routes.Auth.Home))}>
-          <Ionicons name="chevron-back-outline" size={24} color={palette.grey[800]} />
-        </TouchableOpacity>
-        <View>
-          <Text style={{ fontSize: 16, fontWeight: 600, color: '#222222' }}>{t('exam_results')}</Text>
-        </View>
-        <View>
-          {(resultData || textbookResult) && <Menu
-            visible={openActionMenu}
-            onDismiss={handleCloseActionMenu}
-            anchorPosition="bottom"
-            anchor={
-              <TouchableOpacity
-                onPress={handleOpenActionMenu}
-                hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }}
-                style={{ padding: 10, margin: -10, justifyContent: 'center', alignItems: 'center' }}
-                activeOpacity={0.7}
-              >
-                <MaterialCommunityIcons name="dots-vertical" size={26} color={palette.grey[700]} />
-              </TouchableOpacity>
-            }
-            contentStyle={{
-              backgroundColor: '#FFF',
-              paddingVertical: 4,
-              borderRadius: 12,
-              overflow: 'hidden',
-              minWidth: 250,
-              top: Platform.OS === 'ios' ? -50 : 10
-            }}
-          >
-            {resultData ? (
-              <>
-                <TouchableRipple
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    borderColor: '#E0E0E0'
-                  }}
-                  onPress={() => {
-                    handleCloseActionMenu()
-                    onClose?.()
-                    navigate(Routes.Auth.StudentExamHistory, { examCode, examSessionId })
-                  }}
-                >
-                  <View
-                    style={{
-                      flex: 1,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      paddingVertical: 12,
-                      gap: 12
-                    }}
-                  >
-                    <FontAwesome5 name="history" size={18} color={palette.main[600]} />
-                    <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('history')}</Text>
-                  </View>
-                </TouchableRipple>
-                <TouchableRipple
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    borderColor: '#E0E0E0'
-                  }}
-                  onPress={(e) => {
-                    handleCloseActionMenu()
-                    handleOpenQuestionDialog(e);
-                  }}
-                >
-                  <View
-                    style={{
-                      flex: 1,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      paddingVertical: 12,
-                      gap: 12
-                    }}
-                  >
-                    <Ionicons name="chatbubble-ellipses" size={18} color={palette.main[600]} />
-                    <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('ask_a_question2')}</Text>
-                  </View>
-                </TouchableRipple>
-                <TouchableRipple
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    borderColor: '#E0E0E0'
-                  }}
-                  onPress={() => {
-                    handleCloseActionMenu()
-                    handleOpenConfirmRestartExamDialog()
-                  }}
-                >
-                  <View
-                    style={{
-                      flex: 1,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      paddingVertical: 12,
-                      gap: 12
-                    }}
-                  >
-                    <FontAwesome name="refresh" size={18} color="#3498db" />
-                    <Text style={{ fontWeight: '600', color: '#3498db' }}>{t('restart_exam')}</Text>
-                  </View>
-                </TouchableRipple>
-                {isLatestSessionUnfinished && (
-                  <TouchableRipple
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      borderColor: '#E0E0E0'
-                    }}
-                    onPress={() => {
-                      handleCloseActionMenu()
-                      handleSolveExam()
-                    }}
-                  >
-                    <View
-                      style={{
-                        flex: 1,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        paddingVertical: 12,
-                        gap: 12
-                      }}
-                    >
-                      <FontAwesome5 name="edit" size={18} color="#3498db" />
-                      <Text style={{ fontWeight: '600', color: '#3498db' }}>{t('solve_undone_questions')}</Text>
-                    </View>
-                  </TouchableRipple>
-                )}
-              </>
-            ) : (
-              <>
-                <TouchableRipple
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    borderColor: '#E0E0E0'
-                  }}
-                  onPress={() => {
-                    handleCloseActionMenu()
-                    handleDoTextbook()
-                  }}
-                >
-                  <View
-                    style={{
-                      flex: 1,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      paddingVertical: 12,
-                      gap: 12
-                    }}
-                  >
-                    <FontAwesome5 name="edit" size={18} color={palette.main[600]} />
-                    <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('continue_solving')}</Text>
-                  </View>
-                </TouchableRipple>
-                {!isMockTextbook && (
-                  <TouchableRipple
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      borderColor: '#E0E0E0'
-                    }}
-                    onPress={() => {
-                      handleCloseActionMenu()
-                      setOpenStartPageDialog(true)
-                    }}
-                  >
-                    <View
-                      style={{
-                        flex: 1,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        paddingVertical: 12,
-                        gap: 12
-                      }}
-                    >
-                      <Ionicons name="book-outline" size={18} color={palette.main[600]} />
-                      <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('unravel_from_page')}</Text>
-                    </View>
-                  </TouchableRipple>
-                )}
-                <TouchableRipple
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    borderColor: '#E0E0E0'
-                  }}
-                  onPress={() => {
-                    handleCloseActionMenu()
-                    setOpenRestartConfirmDialog(true)
-                  }}
-                >
-                  <View
-                    style={{
-                      flex: 1,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      paddingVertical: 12,
-                      gap: 12
-                    }}
-                  >
-                    <FontAwesome name="refresh" size={18} color="#3498db" />
-                    <Text style={{ fontWeight: '600', color: '#3498db' }}>{t('solve_again')}</Text>
-                  </View>
-                </TouchableRipple>
-                <TouchableRipple
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    borderColor: '#E0E0E0'
-                  }}
-                  onPress={(e) => {
-                    handleCloseActionMenu()
-                    handleOpenQuestionDialog(e)
-                  }}
-                >
-                  <View
-                    style={{
-                      flex: 1,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      paddingVertical: 12,
-                      gap: 12
-                    }}
-                  >
-                    <Ionicons name="chatbubble-ellipses" size={18} color={palette.main[600]} />
-                    <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('ask_a_question2')}</Text>
-                  </View>
-                </TouchableRipple>
-              </>
-            )}
-          </Menu>}
+    {hasPendingError && (
+      <View
+        style={[
+          styles.pendingErrorContainer,
+          { paddingTop: topInset, paddingBottom: insets?.bottom || 0 }
+        ]}
+        testID="exam-result-error"
+      >
+        {customHeader ? (
+          customHeader
+        ) : (
+          <View style={styles.header}>
+            <TouchableOpacity style={styles.backButton} onPress={onClose}>
+              <Ionicons name="chevron-back-outline" size={24} color={palette.grey[700]} />
+            </TouchableOpacity>
+            <View>
+              <Text style={{ fontSize: 16, fontWeight: '600', color: '#222222' }}>{t('exam_results')}</Text>
+            </View>
+            <View style={styles.backButton} />
+          </View>
+        )}
+        <View style={styles.pending}>
+          <Text style={styles.pendingErrorText}>{examResultData.errorMessage}</Text>
         </View>
       </View>
+    )}
+    <SlideDrawerRoot visible={isScreenFocused && (!!resultData || !!textbookResult || (examStatusView === ExamStatusView.Comments && !!(examSessionId || examCode || code)))} onClose={onClose || (() => navigate(Routes.Auth.Home))} backgroundColor={palette.grey[100]}>
+      {customHeader ? (
+        customHeader
+      ) : (
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.backButton} onPress={onClose}>
+            <Ionicons name="chevron-back-outline" size={24} color={palette.grey[300]} />
+          </TouchableOpacity>
+          <View>
+            <Text style={{ fontSize: 16, fontWeight: 600, color: '#222222' }}>{t('exam_results')}</Text>
+          </View>
+          <View>
+            {(resultData || textbookResult) && <Menu
+              visible={openActionMenu}
+              onDismiss={handleCloseActionMenu}
+              anchorPosition="bottom"
+              anchor={
+                (resultData && isParentMode || !isParentMode) &&
+                <TouchableOpacity
+                  onPress={handleOpenActionMenu}
+                  hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }}
+                  style={{ padding: 10, margin: -10, justifyContent: 'center', alignItems: 'center' }}
+                  activeOpacity={0.7}
+                >
+                  <MaterialCommunityIcons name="dots-vertical" size={26} color={palette.grey[700]} />
+                </TouchableOpacity>
+              }
+              contentStyle={{
+                backgroundColor: '#FFF',
+                paddingVertical: 4,
+                borderRadius: 12,
+                overflow: 'hidden',
+                minWidth: 250,
+                top: Platform.OS === 'ios' ? -50 : 10
+              }}
+            >
+              {resultData ? (
+                <>
+                  <TouchableRipple
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      borderColor: '#E0E0E0'
+                    }}
+                    onPress={() => {
+                      handleCloseActionMenu()
+                      onClose?.()
+                      navigate(Routes.Auth.StudentExamHistory, { examCode, examSessionId })
+                    }}
+                  >
+                    <View
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        paddingVertical: 12,
+                        gap: 12
+                      }}
+                    >
+                      <FontAwesome5 name="history" size={18} color={palette.main[600]} />
+                      <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('history')}</Text>
+                    </View>
+                  </TouchableRipple>
+                  {!isParentMode && (<>
+                    <TouchableRipple
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        borderColor: '#E0E0E0'
+                      }}
+                      onPress={(e) => {
+                        handleCloseActionMenu()
+                        handleOpenQuestionDialog(e);
+                      }}
+                    >
+                      <View
+                        style={{
+                          flex: 1,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          paddingVertical: 12,
+                          gap: 12
+                        }}
+                      >
+                        <Ionicons name="chatbubble-ellipses" size={18} color={palette.main[600]} />
+                        <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('ask_a_question2')}</Text>
+                      </View>
+                    </TouchableRipple>
+                    <TouchableRipple
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        borderColor: '#E0E0E0'
+                      }}
+                      onPress={() => {
+                        handleCloseActionMenu()
+                        handleOpenConfirmRestartExamDialog()
+                      }}
+                    >
+                      <View
+                        style={{
+                          flex: 1,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          paddingVertical: 12,
+                          gap: 12
+                        }}
+                      >
+                        <FontAwesome name="refresh" size={18} color="#3498db" />
+                        <Text style={{ fontWeight: '600', color: '#3498db' }}>{t('restart_exam')}</Text>
+                      </View>
+                    </TouchableRipple>
+                    {isLatestSessionUnfinished && (
+                      <TouchableRipple
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          borderColor: '#E0E0E0'
+                        }}
+                        onPress={() => {
+                          handleCloseActionMenu()
+                          handleSolveExam()
+                        }}
+                      >
+                        <View
+                          style={{
+                            flex: 1,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            paddingVertical: 12,
+                            gap: 12
+                          }}
+                        >
+                          <FontAwesome5 name="edit" size={18} color="#3498db" />
+                          <Text style={{ fontWeight: '600', color: '#3498db' }}>{t('solve_undone_questions')}</Text>
+                        </View>
+                      </TouchableRipple>
+                    )}
+                  </>)}
+                </>
+              ) : (
+                <>
+                  <TouchableRipple
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      borderColor: '#E0E0E0'
+                    }}
+                    onPress={() => {
+                      handleCloseActionMenu()
+                      handleDoTextbook()
+                    }}
+                  >
+                    <View
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        paddingVertical: 12,
+                        gap: 12
+                      }}
+                    >
+                      <FontAwesome5 name="edit" size={18} color={palette.main[600]} />
+                      <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('continue_solving')}</Text>
+                    </View>
+                  </TouchableRipple>
+                  {!isMockTextbook && (
+                    <TouchableRipple
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        borderColor: '#E0E0E0'
+                      }}
+                      onPress={() => {
+                        handleCloseActionMenu()
+                        setOpenStartPageDialog(true)
+                      }}
+                    >
+                      <View
+                        style={{
+                          flex: 1,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          paddingVertical: 12,
+                          gap: 12
+                        }}
+                      >
+                        <Ionicons name="book-outline" size={18} color={palette.main[600]} />
+                        <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('unravel_from_page')}</Text>
+                      </View>
+                    </TouchableRipple>
+                  )}
+                  <TouchableRipple
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      borderColor: '#E0E0E0'
+                    }}
+                    onPress={() => {
+                      handleCloseActionMenu()
+                      setOpenRestartConfirmDialog(true)
+                    }}
+                  >
+                    <View
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        paddingVertical: 12,
+                        gap: 12
+                      }}
+                    >
+                      <FontAwesome name="refresh" size={18} color="#3498db" />
+                      <Text style={{ fontWeight: '600', color: '#3498db' }}>{t('solve_again')}</Text>
+                    </View>
+                  </TouchableRipple>
+                  <TouchableRipple
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      borderColor: '#E0E0E0'
+                    }}
+                    onPress={(e) => {
+                      handleCloseActionMenu()
+                      handleOpenQuestionDialog(e)
+                    }}
+                  >
+                    <View
+                      style={{
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        paddingVertical: 12,
+                        gap: 12
+                      }}
+                    >
+                      <Ionicons name="chatbubble-ellipses" size={18} color={palette.main[600]} />
+                      <Text style={{ fontWeight: '600', color: palette.main[600] }}>{t('ask_a_question2')}</Text>
+                    </View>
+                  </TouchableRipple>
+                </>
+              )}
+            </Menu>}
+          </View>
+        </View>
+      )}
       {resultBody}
-      {!!textbookResult && (
+      {!isParentMode && !!textbookResult && (
         <View style={styles.bottomBar}>
           <View style={[styles.bottomBarContainer, { paddingBottom: Platform.OS === 'ios' ? ms(28) : Math.max(insets.bottom, ms(16)) }]}>
             <TouchableOpacity
@@ -1166,6 +1208,16 @@ const styles = ScaledSheet.create({
     justifyContent: 'center',
     backgroundColor: palette.common.white
   },
+  pendingErrorContainer: {
+    flex: 1,
+    backgroundColor: palette.common.white
+  },
+  pendingErrorText: {
+    color: palette.grey[600],
+    fontSize: '15@ms',
+    textAlign: 'center',
+    paddingHorizontal: '24@ms'
+  },
   wrongNoteLink: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1249,8 +1301,10 @@ const styles = ScaledSheet.create({
     marginLeft: 2
   },
   backButton: {
-    flexDirection: 'row',
-    alignItems: 'center'
+    width: '40@ms',
+    height: '40@ms',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   backText: {
     ...TYPO.button2,

@@ -4,6 +4,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 )
 jest.mock('@/services/api/apiClient', () => ({ api: { post: jest.fn() } }))
+jest.mock('@/utils/helpers', () => ({ getIdLinkAccount: jest.fn(() => undefined) }))
 const { api } = jest.requireMock('@/services/api/apiClient') as { api: { post: jest.Mock } }
 
 const guestSession = { token: 'tok-1', code: 'AB12C', domain: 'acme', isLearningSpace: false }

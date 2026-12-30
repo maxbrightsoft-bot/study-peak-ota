@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { View, Text, TouchableOpacity, Platform, ActivityIndicator } from 'react-native'
 import { palette, TYPO } from '@/theme'
 import CustomCard from '@/components/Card/CustomCard'
@@ -28,10 +28,17 @@ const StudyTimerCard = () => {
   const { subjects, activeTimerId, time, onStartOrPause, loadingItem, isFetching } = studyTimerProps
   const { getServerNow } = useServerTime()
   const [selectedId, setSelectedId] = useState<number | null>(null)
+  const linkId = useAuthStore(state => state.parentViewMode?.linkId) // A parent switched to another child: load again
+  const loadedForRef = useRef<{ linkId?: number | null } | null>(null)
 
   useEffect(() => {
-    getTimers()
-  }, [])
+    // A load still running is for the previous child: load again once it is done.
+    if (isFetching || (loadedForRef.current && loadedForRef.current.linkId === linkId)) return
+    const isSwitched = !!loadedForRef.current
+    loadedForRef.current = { linkId }
+    if (isSwitched) setSelectedId(null)
+    getTimers(1, false, isSwitched)
+  }, [linkId, isFetching])
 
   useEffect(() => {
     if (activeTimerId) {
@@ -97,6 +104,9 @@ const StudyTimerCard = () => {
   const isCurrentRunning = selectedId === activeTimerId && selectedTimer?.status === TimerStatus.Started
   const isRestartIcon = selectedTimer && (selectedTimer.limitedTimeReached || selectedTimer.status === TimerStatus.Stopped || (selectedTimer.status === TimerStatus.Paused && !moment.utc(selectedTimer.lastPauseTime).isSame(moment(), 'day')))
 
+  const parentViewMode = useAuthStore(state => state.parentViewMode)
+  const isParentMode = !!parentViewMode?.isActive
+
   return (
     <CustomCard style={styles.card}>
       <View style={styles.header}>
@@ -149,16 +159,19 @@ const StudyTimerCard = () => {
               </TouchableOpacity>
             ))}
 
-            <TouchableOpacity
-              style={{ backgroundColor: palette.main[50], borderRadius: 8, alignItems: 'center', justifyContent: 'center', width: 30, height: 38 }}
-              onPress={() => setIsOpenTimerDialog(true)}
-            >
-              <AntDesign name="plus" size={20} color={palette.main[600]} />
-            </TouchableOpacity>
+            {!isParentMode && (
+              <TouchableOpacity
+                style={{ backgroundColor: palette.main[50], borderRadius: 8, alignItems: 'center', justifyContent: 'center', width: 30, height: 38 }}
+                onPress={() => setIsOpenTimerDialog(true)}
+              >
+                <AntDesign name="plus" size={20} color={palette.main[600]} />
+              </TouchableOpacity>
+            )}
           </View>
 
           <View style={styles.timerRow}>
             <Text style={styles.timerText} maxFontSizeMultiplier={1.4}>{formatTime(displayTime)}</Text>
+            {!isParentMode && (
             <TouchableOpacity
               style={[styles.startBtn, loadingItem && { opacity: 0.7 }]}
               onPress={handleStartStop}
@@ -177,17 +190,20 @@ const StudyTimerCard = () => {
                 {loadingItem ? t('loading') : isCurrentRunning ? t('pause') : isRestartIcon ? t('restart') : t('start')}
               </Text>
             </TouchableOpacity>
+            )}
           </View>
         </>
       ) : (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>{t('no_data')}</Text>
-          <TouchableOpacity
-            style={{ backgroundColor: palette.main[50], borderRadius: 8, alignItems: 'center', justifyContent: 'center', width: 44, height: 44, marginTop: 16 }}
-            onPress={() => setIsOpenTimerDialog(true)}
-          >
-            <AntDesign name="plus" size={20} color={palette.main[600]} />
-          </TouchableOpacity>
+          {!isParentMode && (
+            <TouchableOpacity
+              style={{ backgroundColor: palette.main[50], borderRadius: 8, alignItems: 'center', justifyContent: 'center', width: 44, height: 44, marginTop: 16 }}
+              onPress={() => setIsOpenTimerDialog(true)}
+            >
+              <AntDesign name="plus" size={20} color={palette.main[600]} />
+            </TouchableOpacity>
+          )}
         </View>
       )}
     </CustomCard>

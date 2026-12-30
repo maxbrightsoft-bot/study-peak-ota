@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ScaledSheet } from 'react-native-size-matters';
 import { Routes } from '@/navigators/RouteName';
 
-import { answerRefusedMessage, isInvalidAnswerRequest, toast } from '@/utils/helpers';
+import { answerRefusedMessage, isInvalidAnswerRequest, toast, checkIsPureParent} from '@/utils/helpers';
 import { ExamStatus, QuestionAnswerType } from '@/utils/enums';
 import MathRichInput from '@/components/Input/MathRichInput';
 import { isBlankTextAnswer } from '@/utils/helpers/html';
@@ -238,7 +238,8 @@ const PopQuizTake = () => {
     quizInfo?.status === ExamStatus.Completed ||
     quizInfo?.status === 'Completed';
 
-  const isCreator = !isPopQuizCompleted && quizInfo && 
+  // change-correct-answer is refused to a pure Parent (403).
+  const isCreator = !isPopQuizCompleted && quizInfo && !checkIsPureParent() &&
     (quizInfo.createdById === user?.superId || quizInfo.createdBy?.id === user?.superId || quizInfo.createdBy?.superId === user?.superId);
 
   const canProceed = isPreviewMode || (isShortAnswer

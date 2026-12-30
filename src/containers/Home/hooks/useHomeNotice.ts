@@ -10,13 +10,15 @@ import { getDataStorage, setDataStorage } from '@/utils/storage'
 import { useFocusEffect } from '@react-navigation/native'
 import useAuthStore from '@/store/useAuthStore'
 import moment from 'moment'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 const LAST_READ_NOTICE_TIME_PREFIX = 'LAST_READ_NOTICE_TIME'
 
 export const useHomeNotice = () => {
   const selectedAcademy = useAuthStore(state => state.selectedAcademy)
   const user = useAuthStore(state => state.user)
+  const linkId = useAuthStore(state => state.parentViewMode?.linkId) // A parent switched to another child: load again
+  const requestRef = useRef(0)
   const pusher = useAuthStore(state => state.pusher)
   const subscribeChannel = useAuthStore(state => state.subscribeChannel)
   const unsubscribeChannelSafe = useAuthStore(state => state.unsubscribeChannelSafe)
@@ -43,6 +45,7 @@ export const useHomeNotice = () => {
       return
     }
 
+    const request = ++requestRef.current // The answer for the previous child may come last
     try {
       const [noticesRes, notesRes, annRes, unreadRes] = await Promise.allSettled([
         getListNotificationApi({
@@ -65,6 +68,8 @@ export const useHomeNotice = () => {
         }),
         getTotalNumberUnreadAnnouncementsApi()
       ])
+
+      if (request !== requestRef.current) return
 
       const notiItems: Notification[] =
         noticesRes.status === 'fulfilled' ? (noticesRes.value.data?.items ?? []) : []
@@ -147,7 +152,7 @@ export const useHomeNotice = () => {
 
   useEffect(() => {
     fetchNotices()
-  }, [selectedAcademy?.id, selectedAcademy?.domain, user?.academyDomain, fetchNotices])
+  }, [linkId, selectedAcademy?.id, selectedAcademy?.domain, user?.academyDomain, fetchNotices])
 
   useFocusEffect(
     useCallback(() => {

@@ -1,5 +1,7 @@
 import useAuthStore from "@/store/useAuthStore"
-import { getErrorMessage, isValidTime, toast, utcToLocalTime } from "@/utils/helpers"
+import useAccountLinkingStore from "@/store/useAccountLinkingStore"
+import { ErrorMessageCodes } from "@/utils/constants/error"
+import { getErrorMessage, isValidTime, resolveIdLinkAccount, toast, utcToLocalTime } from "@/utils/helpers"
 import { CategoryResponse, EffectSize, ExamResult, LongTimeSpendQuestion, NoteResponse, Question, QuestionData, TextbookResult, TimelyOrderQuestion } from "@/utils/types"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ExamStatus, ExamStatusView, ProblemKey } from "@/utils/enums"
@@ -31,7 +33,11 @@ let isBundleUnsupported = false
 // `{id}/results/{studentId}` (authorization runs before binding). 404 covers a backend without that route too.
 // The app is student-only, so a backend that has the bundle never returns 403 for it.
 const isBundleMissingError = (error: unknown) => {
-  const status = (error as { response?: { status?: number } })?.response?.status
+  const err = error as { isSilent?: boolean; response?: { status?: number; data?: { title?: string; code?: string } } }
+  if (err?.isSilent) return false
+  const errorCode = err?.response?.data?.title || err?.response?.data?.code
+  if (errorCode === ErrorMessageCodes.AccountLinkNotFound) return false
+  const status = err?.response?.status
   return status === 403 || status === 404
 }
 
@@ -64,6 +70,9 @@ type Props = {
 const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, studentExamSessionId, mergedIds, initialTab, onClose, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, onWrongNoteConsumed, shareLink, onShareLinkError }: Props) => {
   const { t } = useTranslation()
   const user = useAuthStore(state => state.user)
+  const parentViewMode = useAuthStore(state => state.parentViewMode)
+  const studySpaceSelectedStudentId = useAccountLinkingStore(state => state.studySpaceSelectedStudent?.id)
+  const idLinkAccount = resolveIdLinkAccount(user, parentViewMode, () => studySpaceSelectedStudentId)
   const setLoading = useAuthStore(state => state.setLoading)
   const [resultData, setResultData] = useState<ExamResult>();
   const [latestSession, setLatestSession] = useState<any>();
@@ -119,8 +128,8 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
 
   // The args of the result this screen should show now. A response is applied only while its args are still these
   // (the focus refetch and the params effect can race; a late response for a previous attempt must be dropped).
-  const latestArgsRef = useRef<ExamResultRequestArgs>({ examCode, studentExamSessionId, mergedIds, chapterId, textbookId, date })
-  latestArgsRef.current = { examCode, studentExamSessionId, mergedIds, chapterId, textbookId, date }
+  const latestArgsRef = useRef<ExamResultRequestArgs>({ examCode, studentExamSessionId, mergedIds, chapterId, textbookId, date, idLinkAccount })
+  latestArgsRef.current = { examCode, studentExamSessionId, mergedIds, chapterId, textbookId, date, idLinkAccount }
   // Every started request gets a sequence number; only the latest one for the current args is applied (RV-104).
   const requestSeqRef = useRef(0)
   const latestSeqByKeyRef = useRef<Record<string, number>>({})
@@ -128,7 +137,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
 
   // RV-101: a new attempt / exam never shows the previous one's result or error (the pending spinner shows instead,
   // and no note can be written against a result that is not the requested attempt). Reset during render: no stale frame.
-  const sessionKey = `${examCode}|${studentExamSessionId ?? ''}|${mergedIds ?? ''}`
+  const sessionKey = `${examCode}|${studentExamSessionId ?? ''}|${mergedIds ?? ''}|${idLinkAccount ?? ''}`
   const [shownSessionKey, setShownSessionKey] = useState(sessionKey)
   if (shownSessionKey !== sessionKey) {
     setShownSessionKey(sessionKey)
@@ -254,10 +263,10 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
   }
 
   const getStudentData = async (args: ExamResultRequestArgs) => {
-    const { examCode, studentExamSessionId, mergedIds } = args
+    const { examCode, studentExamSessionId, mergedIds, idLinkAccount: argsLinkId } = args
     if (!examCode) return
     const request = startRequest(args)
-    const key = `${examCode}|${studentExamSessionId ?? ''}|${mergedIds ?? ''}`
+    const key = `${examCode}|${studentExamSessionId ?? ''}|${mergedIds ?? ''}|${argsLinkId ?? ''}`
     const isRefocus = overallLoadedKeyRef.current === key
     try {
       const latestPromise = getLatestSessionApi(examCode).catch(() => null)
@@ -349,7 +358,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
   getDataRef.current = getData
   useEffect(() => {
     getData()
-  }, [studentExamSessionId, mergedIds, examCode, user?.email, chapterId, textbookId, date])
+  }, [studentExamSessionId, mergedIds, examCode, user?.email, chapterId, textbookId, date, idLinkAccount])
 
   const totalTime = useMemo(() => {
     let time = 0
@@ -412,7 +421,8 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
     wrongNoteReviewedAt,
     onWrongNoteConsumed,
     shareLink,
-    onShareLinkError
+    onShareLinkError,
+    idLinkAccount
   }
   )
 
@@ -523,6 +533,7 @@ const useExamResult = ({ chapterId, textbookId, date, examCode, examSessionId, s
       overallBundle,
       // Shared link: the chart hooks must use the bundle (their per-part endpoints are login-only).
       useBundle: isShareLink || (!chapterId && useBundle),
+      idLinkAccount,
       examCode,
       errorMessage,
       selectedQuestion,

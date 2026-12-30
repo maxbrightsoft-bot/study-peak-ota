@@ -8,7 +8,9 @@ import useAuthStore from "@/store/useAuthStore";
 import { useTranslation } from "react-i18next";
 import moment from "moment";
 import { navigate } from "@/navigators/NavigationHelpers";
-import { getErrorMessage, timeSpanToLocalMoment, toast } from "@/utils/helpers";
+import { checkIsParent, getErrorMessage, timeSpanToLocalMoment, toast } from "@/utils/helpers";
+import { errorSummary } from "@/utils/helpers/errorSummary";
+import { canOpenReceivedPopQuiz } from "@/containers/PopQuiz/helpers";
 import { ExamEvent } from "@/utils/enums/exam";
 import { PusherChannel } from "@pusher/pusher-websocket-react-native";
 import { EXAM_CHANNEL, EXAM_STUDENT_CHANNEL } from "@/utils/constants";
@@ -26,6 +28,7 @@ const START_EXAM_GRACE_MS = 1500;
 
 const useProblemSolving = () => {
   const user = useAuthStore(state => state.user)
+  const parentViewMode = useAuthStore(state => state.parentViewMode)
   const academy = useAuthStore(state => state.selectedAcademy)
   const isDemoMode = useAuthStore(state => state.isDemoMode)
   const setLoading = useAuthStore(state => state.setLoading)
@@ -89,7 +92,9 @@ const useProblemSolving = () => {
   const fetchReceivedPopQuiz = async () => {
     try {
       const res = await getReceivedPopQuizzesApi();
-      const items = Array.isArray(res.data) ? res.data : (res.data?.items || res.data || []);
+      const received: any[] = Array.isArray(res.data) ? res.data : (res.data?.items || res.data || []);
+      const isParent = checkIsParent();
+      const items = received.filter((item) => canOpenReceivedPopQuiz(item, isParent));
       setReceivedPopQuizzes(items.slice(0, 3));
 
       const unfinishedItems = items.filter((i: any) => !i.isFinished);
@@ -99,7 +104,7 @@ const useProblemSolving = () => {
         setReceivedPopQuiz(items.length > 0 ? items[0] : null);
       }
     } catch (err) {
-      console.error('[Home] fetchReceivedPopQuiz error:', err);
+      console.error('[Home] fetchReceivedPopQuiz error:', errorSummary(err));
     }
   };
 
@@ -423,7 +428,7 @@ const useProblemSolving = () => {
         setOpen(false)
         handleCloseExamHistoryDialog()
       };
-    }, [user?.academyDomain, user?.isLearningSpace])
+    }, [user?.academyDomain, user?.isLearningSpace, parentViewMode?.linkId])
   );
 
   useEffect(() => {

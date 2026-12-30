@@ -1,11 +1,11 @@
 import useLogin from "@/containers/Login/hooks/useLogin"
-import { getUserAcademies, switchAcademy } from "@/layouts/apiClients/academyServices"
+import { getUserAcademies } from "@/layouts/apiClients/academyServices"
+import { performAcademySwitch } from "@/layouts/hooks/academySwitch"
 import { navigate } from "@/navigators/NavigationHelpers"
 import { Routes } from "@/navigators/RouteName"
 import useAuthStore from "@/store/useAuthStore"
-import { Role } from "@/utils/enums"
 import { getErrorMessage, toast } from "@/utils/helpers"
-import { AcademyResponse, LoginAccessTokenRequest } from "@/utils/types"
+import { AcademyResponse } from "@/utils/types"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -15,7 +15,6 @@ const useSelectAcademy = () => {
   const user = useAuthStore(state => state.user)
   const setLoading = useAuthStore(state => state.setLoading)
   const setAcademies = useAuthStore(state => state.setAcademies)
-  const setSelectAcademy = useAuthStore(state => state.setSelectAcademy)
   const setHasEnteredSelectAcademy = useAuthStore(state => state.setHasEnteredSelectAcademy)
   const { handleLoginAccessToken } = useLogin()
   const [academy, setAcademy] = useState<number>()
@@ -24,7 +23,7 @@ const useSelectAcademy = () => {
     if (!user) return
     isLoading && setLoading(true)
     try {
-      const res = await getUserAcademies(Role.Student, user.isLearningSpace)
+      const res = await getUserAcademies()
       const items: AcademyResponse[] = res.data.items || []
       setAcademies(items)
     } catch (error) {
@@ -63,33 +62,18 @@ const useSelectAcademy = () => {
 
     try {
       const selectedAcademy = academies.find((i) => i.id === academy)
-      const academyId = selectedAcademy ? selectedAcademy.id : 0
-      const academyDomain = selectedAcademy
-        ? selectedAcademy.domain
-        : undefined
-      const res = await switchAcademy(academyId, Role.Student, isLearningSpace)
-      const data = res.data
-      const requestBody: LoginAccessTokenRequest = {
-        accessToken: data.accessToken,
-        email: user?.email || "",
-        role: Role.Student,
-        isMobile: true
-      }
-
-      await handleLoginAccessToken(
-        requestBody,
-        isLearningSpace,
-        academyDomain,
-        false,
+      // Same path as the header switch (role: the user's in an academy, Student in the study space);
+      // revokes the old refresh token, epoch-guarded, rolls back on failure.
+      const isSwitched = await performAcademySwitch(
+        {
+          isLearningSpace,
+          selectedAcademy,
+          targetChild: { studentSuperId: useAuthStore.getState().selectedStudentSuperId }
+        },
+        { handleLoginAccessToken, onError: (error) => toast.error(getErrorMessage(t, error)) }
       )
-
-      setSelectAcademy(selectedAcademy)
-      navigate(Routes.Auth.Home)
-    } catch (error) {
-      console.log({ error });
-      toast.error(getErrorMessage(t, error))
-    }
-    finally {
+      if (isSwitched) navigate(Routes.Auth.Home)
+    } finally {
       setHasEnteredSelectAcademy(true)
       isLoading && setLoading(false)
     }

@@ -1,8 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { AppState } from 'react-native'
 import useAuthStore from '@/store/useAuthStore'
 import useAnnouncementStore from '@/store/useAnnouncementStore'
 import { AnnouncementEvent } from '../configs/enums'
+import { isMissingParentLink } from '@/utils/helpers/parentLinkRole'
 import { announcementChannel, toAnnouncement } from '../configs/helpers'
 import { AnnouncementResponse } from '../configs/types'
 
@@ -14,12 +15,15 @@ import { AnnouncementResponse } from '../configs/types'
 const useAnnouncementRealtime = () => {
   const pusher = useAuthStore((state) => state.pusher)
   const userId = useAuthStore((state) => state.user?.id)
+  const userRoles = useAuthStore((state) => state.user?.roles)
+  const parentLinkId = useAuthStore((state) => state.parentViewMode?.linkId)
   const academyDomain = useAuthStore((state) => state.selectedAcademy?.domain || state.user?.academyDomain)
   const subscribeChannel = useAuthStore((state) => state.subscribeChannel)
   const unsubscribeChannelSafe = useAuthStore((state) => state.unsubscribeChannelSafe)
+  const missingParentLink = isMissingParentLink(userRoles, parentLinkId)
 
   useEffect(() => {
-    if (!pusher || !userId || !academyDomain) return
+    if (!pusher || !userId || !academyDomain || missingParentLink) return
 
     const store = useAnnouncementStore.getState
     const forward = (apply: (a: AnnouncementResponse) => void) => (data: unknown) => {
@@ -48,7 +52,22 @@ const useAnnouncementRealtime = () => {
       void unsubscribeChannelSafe(pusher, channelName, getHandlers)
       store().reset()
     }
-  }, [pusher, userId, academyDomain, subscribeChannel, unsubscribeChannelSafe])
+  }, [pusher, userId, academyDomain, missingParentLink, subscribeChannel, unsubscribeChannelSafe])
+
+  // The parent picked another child: the list and count are per child, the channel is not (no resubscribe).
+  const shownLinkIdRef = useRef(parentLinkId)
+  const wasMissingRef = useRef(missingParentLink)
+  useEffect(() => {
+    // No child before and the bell needed one: the effect above has just started and read the count itself.
+    const wasMissing = wasMissingRef.current
+    wasMissingRef.current = missingParentLink
+    if (shownLinkIdRef.current === parentLinkId) return
+    shownLinkIdRef.current = parentLinkId
+    if (wasMissing || !pusher || !userId || !academyDomain || missingParentLink) return
+    const store = useAnnouncementStore.getState()
+    store.reset()
+    void store.refreshUnread()
+  }, [parentLinkId, pusher, userId, academyDomain, missingParentLink])
 }
 
 export default useAnnouncementRealtime

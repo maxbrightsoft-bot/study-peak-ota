@@ -8,12 +8,17 @@ import { Routes } from '@/navigators/RouteName';
 import usePopQuiz from './hooks/usePopQuiz';
 import BottomSheet from '@/components/ModalBase/BottomSheet';
 import { ConfirmDialog } from '@/components/ModalBase/ConfirmDialog';
-import { toast } from '@/utils/helpers';
+import { toast, checkIsParent, checkIsPureParent } from '@/utils/helpers';
 import { STUDENT_URL } from '@/utils/constants';
 import { ExamStatus } from '@/utils/enums';
-import { getSolveTargetLabel } from './helpers';
+import { canOpenReceivedPopQuiz, getSolveTargetLabel, openReceivedPopQuiz } from './helpers';
 import TextField from '@/components/Input/TextField';
 const PopQuiz = () => {
+  const isParent = checkIsParent();
+  // A pure Parent cannot create, start or end pop quizzes (403): hide those actions.
+  const isPureParent = checkIsPureParent();
+  const canManagePopQuiz = !isPureParent;
+
   const {
     t,
     navigation,
@@ -32,7 +37,7 @@ const PopQuiz = () => {
     isOpenConfirmEnd,
     setIsOpenConfirmEnd,
     proceedOpenModalAndCompleteLive
-  } = usePopQuiz()
+  } = usePopQuiz();
 
   const handleCopyCode = async () => {
     if (!selectedQuiz?.code) return;
@@ -43,7 +48,7 @@ const PopQuiz = () => {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      {!user?.academyDomain && (
+      {!user?.academyDomain && canManagePopQuiz && (
         <View style={styles.bannerContainer}>
           <View style={styles.bannerHeader}>
             <Text style={styles.bannerTag}>{t('pop_quiz_banner_tag')}</Text>
@@ -65,39 +70,41 @@ const PopQuiz = () => {
         </View>
       )}
 
-      <View style={styles.joinContainer}>
-        <View style={styles.joinHeader}>
-          <Ionicons name="flash" size={16} color="#3B82F6" />
-          <Text style={styles.joinTitle}>{t('join_with_code')}</Text>
-        </View>
-        <View style={styles.inputRow}>
-          <View style={{ flex: 1, marginRight: 8 }}>
-            <TextField
-              value={code}
-              onChangeText={setCode}
-              isExamCode
-              maxLength={5}
-              placeholder={t('enter_5_digit_code') as string}
-              placeholderTextColor={palette.grey[400]}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              containerInputStyle={styles.textInputContainer}
-              textInputStyle={styles.textInputStyle}
-            />
+      {!isParent && (
+        <View style={styles.joinContainer}>
+          <View style={styles.joinHeader}>
+            <Ionicons name="flash" size={16} color="#3B82F6" />
+            <Text style={styles.joinTitle}>{t('join_with_code')}</Text>
           </View>
-          <TouchableOpacity
-            style={[styles.joinButton, code.trim().length >= 5 ? {} : { opacity: 0.5 }]}
-            onPress={() => {
-              const formattedCode = code.trim().toUpperCase();
-              if (formattedCode.length >= 5) {
-                navigation.navigate(Routes.Auth.PopQuizIntro, { code: formattedCode });
-              }
-            }}
-          >
-            <Text style={styles.joinButtonText}>{t('join')}</Text>
-          </TouchableOpacity>
+          <View style={styles.inputRow}>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <TextField
+                value={code}
+                onChangeText={setCode}
+                isExamCode
+                maxLength={5}
+                placeholder={t('enter_5_digit_code') as string}
+                placeholderTextColor={palette.grey[400]}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                containerInputStyle={styles.textInputContainer}
+                textInputStyle={styles.textInputStyle}
+              />
+            </View>
+            <TouchableOpacity
+              style={[styles.joinButton, code.trim().length >= 5 ? {} : { opacity: 0.5 }]}
+              onPress={() => {
+                const formattedCode = code.trim().toUpperCase();
+                if (formattedCode.length >= 5) {
+                  navigation.navigate(Routes.Auth.PopQuizIntro, { code: formattedCode });
+                }
+              }}
+            >
+              <Text style={styles.joinButtonText}>{t('join')}</Text>
+            </TouchableOpacity>
+          </View>
         </View>
-      </View>
+      )}
 
       {loading ? (
         <View style={{ paddingVertical: 40, alignItems: 'center' }}>
@@ -167,12 +174,15 @@ const PopQuiz = () => {
                             <Ionicons name="share-social-outline" size={20} color={palette.main[500]} />
                           </TouchableOpacity>
                         )}
-                        <TouchableOpacity
-                          style={styles.playButton}
-                          onPress={() => navigation.navigate(Routes.Auth.PopQuizIntro, { code: quiz.code, solveTarget: quiz.solveTarget })}
-                        >
-                          <Ionicons name="play" size={16} color={palette.main[500]} />
-                        </TouchableOpacity>
+                        {/* Parents only see the View button once the child has finished the quiz. */}
+                        {canOpenReceivedPopQuiz(quiz, isParent) && (
+                          <TouchableOpacity
+                            style={styles.playButton}
+                            onPress={() => openReceivedPopQuiz(navigation.navigate, quiz, isParent)}
+                          >
+                            <Ionicons name={!isParent ? "play" : "eye-outline"} size={16} color={palette.main[500]} />
+                          </TouchableOpacity>
+                        )}
                       </View>
                     </View>
                   );
@@ -349,7 +359,7 @@ const PopQuiz = () => {
                 <Ionicons name="chevron-forward" size={16} color={palette.grey[400]} />
               </TouchableOpacity>
 
-              {selectedQuiz?.popQuizStatus === ExamStatus.InProgress && (
+              {canManagePopQuiz && selectedQuiz?.popQuizStatus === ExamStatus.InProgress && (
                 <TouchableOpacity
                   style={styles.sheetAction}
                   onPress={() =>
@@ -370,7 +380,7 @@ const PopQuiz = () => {
                 </TouchableOpacity>
               )}
 
-              {selectedQuiz?.popQuizStatus === ExamStatus.InProgress && (
+              {canManagePopQuiz && selectedQuiz?.popQuizStatus === ExamStatus.InProgress && (
                 <TouchableOpacity
                   style={styles.sheetAction}
                   onPress={() =>
