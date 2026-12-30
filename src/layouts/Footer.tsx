@@ -4,7 +4,6 @@ import {
   Text,
   Pressable,
   Animated,
-  Platform,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { BottomTabBarProps } from '@react-navigation/bottom-tabs'
@@ -263,7 +262,7 @@ const Footer = ({ state, navigation }: BottomTabBarProps) => {
     navigation.navigate(item.name)
   }, [navigation])
 
-  const bottomPadding = Platform.OS === 'ios' ? Math.max(insets.bottom, ms(8)) : ms(8)
+  const bottomPadding = Math.max(insets.bottom, ms(8))
   const { tabBarMaxWidth } = useResponsive()
 
   return (

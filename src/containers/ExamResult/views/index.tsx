@@ -4,6 +4,7 @@ import { FontAwesome, FontAwesome5, Ionicons, MaterialCommunityIcons } from '@ex
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Pressable, Text, TouchableOpacity, View } from 'react-native'
 import { ScaledSheet, ms } from 'react-native-size-matters'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ExamStatusView, Role } from '@/utils/enums'
 import { retakeFlags, retakeText } from '@/utils/retakeText'
 import ExamMyAnswer from '@/containers/MyAnswer/views/ExamMyAnswer'
@@ -80,6 +81,7 @@ type Props = {
 
 const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapterIdProp, textbookId, date, studentExamSessionId, mergedIds, initialTab, onViewQA, wrongNoteQuestionSuperId, wrongNoteNoteId, wrongNoteReadOnly, wrongNoteRejectReason, wrongNoteReviewerName, wrongNoteReviewedAt, isWrongNoteHandover, isScreenFocused = true, showPendingLoader = false, onWrongNoteConsumed, shareLink, onShareLinkError }: Props) => {
   // Both chapter and textbook results share the same textbook UI branches
+  const insets = useSafeAreaInsets()
   const chapterId = chapterIdProp || textbookId
   const isShareLink = !!shareLink
   const user = useAuthStore(state => state.user)
@@ -1038,7 +1040,7 @@ const ExamResult = ({ onClose, code, examSessionId, examCode, chapterId: chapter
       {resultBody}
       {!!textbookResult && (
         <View style={styles.bottomBar}>
-          <View style={styles.bottomBarContainer}>
+          <View style={[styles.bottomBarContainer, { paddingBottom: Platform.OS === 'ios' ? ms(28) : Math.max(insets.bottom, ms(16)) }]}>
             <TouchableOpacity
               style={[styles.button, styles.continueBtn]}
               onPress={handleDoTextbook}

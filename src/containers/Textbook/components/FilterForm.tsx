@@ -19,7 +19,8 @@ import CalendarIcon from '@/assets/iconJSX/calendar'
 import moment from 'moment'
 import CustomSelect from '@/components/Select/CustomSelect'
 import { BRIEF_GRADE_OPTIONS } from '@/utils/constants'
-import { ScaledSheet } from 'react-native-size-matters'
+import { ScaledSheet, ms } from 'react-native-size-matters'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 interface FilterFormProps {
   onSubmit?: (values: FilterValues) => void
@@ -60,6 +61,7 @@ const FilterForm: React.FC<FilterFormProps> = ({
 }) => {
   const { t, gradeOptions, subjectOptions, monthOptions } = useFilterForm()
 
+  const insets = useSafeAreaInsets()
   const handleSubmit = (
     values: FilterValues,
     _helpers: FormikHelpers<FilterValues>
@@ -262,7 +264,7 @@ const FilterForm: React.FC<FilterFormProps> = ({
 
               </ScrollView>
 
-              <View style={styles.bottomBar}>
+              <View style={[styles.bottomBar, { paddingBottom: Platform.OS === 'ios' ? ms(24) : Math.max(insets.bottom, ms(24)) }]}>
                 <TouchableOpacity
                   style={styles.resetBtn}
                   onPress={handleReset}
