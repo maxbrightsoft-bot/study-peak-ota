@@ -40,6 +40,8 @@ type FormItemProps = {
   name: string
   value: any
   onChange: (text: string) => void
+  onBlur?: () => void
+  error?: string
   editingField: string | null
   options?: {
     label: string
@@ -68,6 +70,8 @@ const FormItem = ({
   options,
   value,
   onChange,
+  onBlur,
+  error,
   editingField,
   setEditingField,
   rightElement,
@@ -76,39 +80,48 @@ const FormItem = ({
   const displayValue = useMemo(() => getOptionDisplayValue(value, options), [value, options])
 
   return (
-    <View style={styles.item}>
-      <Text style={styles.label}>{label}</Text>
+    <View>
+      <View style={styles.item}>
+        <Text style={styles.label}>{label}</Text>
 
-      <View style={styles.right}>
-        {isEditing ? (
-          name === 'schoolName' ? (
-            <SchoolSearchSelect
-              style={{ width: 150 }}
-              value={value}
-              onValueChange={onChange}
-              placeholder={label}
-            />
-          ) : !!options?.length ? (
-            <CustomSelect style={{ width: 100 }} onValueChange={onChange} value={value || ''} options={options} />
+        <View style={styles.right}>
+          {isEditing ? (
+            name === 'schoolName' ? (
+              <SchoolSearchSelect
+                style={{ width: 150 }}
+                value={value}
+                onValueChange={onChange}
+                placeholder={label}
+              />
+            ) : !!options?.length ? (
+              <CustomSelect style={{ width: 100 }} onValueChange={onChange} value={value || ''} options={options} />
+            ) : (
+              <TextField
+                value={value}
+                onChangeText={onChange}
+                style={styles.input}
+                onBlur={() => {
+                  onBlur?.()
+                  setEditingField(null)
+                }}
+              />
+            )
           ) : (
-            <TextField
-              value={value}
-              onChangeText={onChange}
-              style={styles.input}
-              onBlur={() => setEditingField(null)}
-            />
-          )
-        ) : (
-          <Text style={styles.valueText} numberOfLines={2} ellipsizeMode="tail">{displayValue}</Text>
-        )}
-        {rightElement}
-        <TouchableOpacity onPress={() => setEditingField(isEditing ? null : name)}>
-          <EditIcon color={palette.grey[500]} />
-        </TouchableOpacity>
+            <Text style={styles.valueText} numberOfLines={2} ellipsizeMode="tail">{displayValue}</Text>
+          )}
+          {rightElement}
+          <TouchableOpacity onPress={() => setEditingField(isEditing ? null : name)}>
+            <EditIcon color={palette.grey[500]} />
+          </TouchableOpacity>
+        </View>
       </View>
+      {!!error && <Text style={styles.fieldErrorText}>{error}</Text>}
     </View>
   )
 }
+
+const phoneRegExp =
+  /^((\\+[1-9]{1,4}[ \\-]*)|(\\([0-9]{2,3}\\)[ \\-]*)|([0-9]{2,4})[ \\-]*)*?[0-9]{3,4}?[ \\-]*[0-9]{3,4}?$/
 
 const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectOptions }: Props) => {
   const { t } = useTranslation()
@@ -116,12 +129,35 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
   const validationSchema = useMemo(
     () =>
       Yup.object().shape({
-        phoneNumber: Yup.string().nullable(),
+        phoneNumber: Yup.string()
+          .trim()
+          .test(
+            'is-valid-phone',
+            t('phone_number_is_not_valid'),
+            (phone?: string | null) =>
+              !phone?.length || (phoneRegExp.test(phone) && phone.length >= 10)
+          )
+          .nullable(),
         parentName: Yup.string().nullable(),
-        parentPhoneNumber: Yup.string().nullable(),
+        parentPhoneNumber: Yup.string()
+          .trim()
+          .test(
+            'is-valid-phone',
+            t('parent_phone_number_is_invalid'),
+            (phone?: string | null) =>
+              !phone?.length || (phoneRegExp.test(phone) && phone.length >= 10)
+          )
+          .nullable(),
+        parentEmail: Yup.string()
+          .trim()
+          .matches(/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/, {
+            message: t('invalid_email'),
+            excludeEmptyString: true
+          })
+          .nullable(),
         schoolName: Yup.string().nullable(),
         major: Yup.string().nullable(),
-        fullName: Yup.string().required(t('full_name_required')),
+        fullName: Yup.string().trim().required(t('full_name_required')),
         nickname: Yup.string().max(30).nullable(),
       }),
     [t]
@@ -161,6 +197,7 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
     phoneNumber: user?.phoneNumber || '',
     parentName: user?.parentName || '',
     parentPhoneNumber: user?.parentPhoneNumber || '',
+    parentEmail: user?.parentEmail || '',
     schoolName: user?.schoolName || '',
     grade: user?.grade || 1,
     major: user?.major || '',
@@ -184,10 +221,10 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
           initialValues={initialValues}
           validationSchema={validationSchema}
           onSubmit={(values) => {
-            handleUpdateInfo(values)
+            handleUpdateInfo({ ...values, parentEmail: values.parentEmail?.trim() || '' })
           }}
         >
-          {({ values, setFieldValue, handleChange, handleSubmit }) =>
+          {({ values, errors, touched, submitCount, setFieldValue, setFieldTouched, handleChange, handleSubmit }) =>
           {
             return <>
               <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 100 }}>
@@ -197,9 +234,15 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
                       {editingField === 'fullName' ? (
                         <TextField
                           value={values.fullName}
-                          onChangeText={handleChange('fullName')}
+                          onChangeText={(text: string) => {
+                            setFieldTouched('fullName', true, false)
+                            handleChange('fullName')(text)
+                          }}
                           style={styles.profileInput}
-                          onBlur={() => setEditingField(null)}
+                          onBlur={() => {
+                            setFieldTouched('fullName', true, true)
+                            setEditingField(null)
+                          }}
                         />
                       ) : (
                         <Text numberOfLines={2} ellipsizeMode="tail" style={[styles.name, { fontSize: values.fullName ? 20 : 16, maxWidth: '60%' }]} onPress={() => setEditingField(editingField === 'fullName' ? null : 'fullName')}>{values.fullName || t('no_name')}</Text>
@@ -211,6 +254,11 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
                         <EditIcon color={palette.grey[500]} />
                       </TouchableOpacity>
                     </View>
+                    {!!((touched.fullName || submitCount > 0) && errors.fullName) && (
+                      <Text style={[styles.fieldErrorText, { paddingHorizontal: 0, marginTop: 4, paddingBottom: 0 }]}>
+                        {errors.fullName}
+                      </Text>
+                    )}
 
                     <View style={styles.profileRow}>
                       {Platform.OS === 'android' && <GoogleIcon />}
@@ -232,7 +280,12 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
                       label={t('phone_number')}
                       name="phoneNumber"
                       value={values.phoneNumber}
-                      onChange={handleChange('phoneNumber')}
+                      onChange={(text) => {
+                        setFieldTouched('phoneNumber', true, false)
+                        handleChange('phoneNumber')(text)
+                      }}
+                      onBlur={() => setFieldTouched('phoneNumber', true, true)}
+                      error={(touched.phoneNumber || submitCount > 0) ? errors.phoneNumber : undefined}
                       editingField={editingField}
                       setEditingField={setEditingField}
                     />
@@ -252,7 +305,27 @@ const UpdateAccount = ({ open, onClose, handleUpdateInfo, gradeOptions, subjectO
                       label={t('parent_phone_number')}
                       name="parentPhoneNumber"
                       value={values.parentPhoneNumber}
-                      onChange={handleChange('parentPhoneNumber')}
+                      onChange={(text) => {
+                        setFieldTouched('parentPhoneNumber', true, false)
+                        handleChange('parentPhoneNumber')(text)
+                      }}
+                      onBlur={() => setFieldTouched('parentPhoneNumber', true, true)}
+                      error={(touched.parentPhoneNumber || submitCount > 0) ? errors.parentPhoneNumber : undefined}
+                      editingField={editingField}
+                      setEditingField={setEditingField}
+                    />
+                    <Divider />
+
+                    <FormItem
+                      label={t('parent_email')}
+                      name="parentEmail"
+                      value={values.parentEmail}
+                      onChange={(text) => {
+                        setFieldTouched('parentEmail', true, false)
+                        handleChange('parentEmail')(text)
+                      }}
+                      onBlur={() => setFieldTouched('parentEmail', true, true)}
+                      error={(touched.parentEmail || submitCount > 0) ? errors.parentEmail : undefined}
                       editingField={editingField}
                       setEditingField={setEditingField}
                     />
@@ -592,6 +665,13 @@ const styles = ScaledSheet.create({
   multilineRightElement: {
     flexDirection: 'row',
     alignItems: 'center'
+  },
+  fieldErrorText: {
+    color: '#C62828',
+    fontSize: '12@ms',
+    paddingHorizontal: '16@ms',
+    paddingBottom: '10@ms',
+    marginTop: '-8@ms'
   }
 }
 )

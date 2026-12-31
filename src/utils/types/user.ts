@@ -8,6 +8,7 @@ export type UserResponse = {
   classes: string[]
   parentPhoneNumber: string
   parentName: string
+  parentEmail?: string | null
   major: string
   grade: number
   schoolName: string
